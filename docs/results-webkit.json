@@ -1,0 +1,34 @@
+{
+  "engine": "webkit",
+  "version": "27.2",
+  "date": "2026-12-26T01:27:50.311Z",
+  "buildBytes": 992025,
+  "results": [
+    {
+      "name": "webkit: all scenes run to the finale",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "reduced-motion preference is honoured",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "2D fallback tells the whole story",
+      "pass": true,
+      "detail": "9 pages"
+    },
+    {
+      "name": "no uncaught application errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "no network requests (fully self-contained)",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {}
+}

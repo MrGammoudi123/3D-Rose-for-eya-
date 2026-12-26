@@ -1,0 +1,263 @@
+{
+  "engine": "chromium",
+  "version": "161.0.8219.4",
+  "date": "2026-12-26T01:27:11.886Z",
+  "buildBytes": 992025,
+  "results": [
+    {
+      "name": "[320] first letter scene loads",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[320] every chapter message and the finale appear",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[320] no clipped text or text/button overlap",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[320] finale stays on screen",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[320] live counter matches Africa/Tunis reference",
+      "pass": true,
+      "detail": "shows \"208nhar02sa3a23d9i9a55theniya\", expected 208 days"
+    },
+    {
+      "name": "[320] one light per day appears",
+      "pass": true,
+      "detail": "209 lights"
+    },
+    {
+      "name": "[320] six roses and one unfinished bud exist",
+      "pass": true,
+      "detail": "[[6049,1,0.86],[5421,1,0.74],[6400,1,0.96],[5110,1,0.68],[6003,1,0.92],[5669,1,0.8],[3179,1,0.28]]"
+    },
+    {
+      "name": "[320] replay x3 does not leak geometries/textures",
+      "pass": true,
+      "detail": "geometries 97→98, textures 3→3"
+    },
+    {
+      "name": "[390] first letter scene loads",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[390] every chapter message and the finale appear",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[390] no clipped text or text/button overlap",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[390] finale stays on screen",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "[390] live counter matches Africa/Tunis reference",
+      "pass": true,
+      "detail": "shows \"208nhar02sa3a24d9i9a54theniya\", expected 208 days"
+    },
+    {
+      "name": "[390] one light per day appears",
+      "pass": true,
+      "detail": "209 lights"
+    },
+    {
+      "name": "[390] six roses and one unfinished bud exist",
+      "pass": true,
+      "detail": "[[6049,1,0.86],[5421,1,0.74],[6400,1,0.96],[5110,1,0.68],[6003,1,0.92],[5669,1,0.8],[3179,1,0.28]]"
+    },
+    {
+      "name": "[390] replay x3 does not leak geometries/textures",
+      "pass": true,
+      "detail": "geometries 97→98, textures 3→3"
+    },
+    {
+      "name": "sound starts from the invitation tap",
+      "pass": true,
+      "detail": "[true,\"running\"]"
+    },
+    {
+      "name": "sound can be muted",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "sound can be re-enabled",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "press and hold on a rose opens its secret",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "secret closes again",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "accessible button opens the secret without long-press",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "guided mode can be paused",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "guided mode resumes",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "drag orbits the bouquet",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "scroll zooms in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "two-finger pinch zooms",
+      "pass": true,
+      "detail": "0.55 → 1.10"
+    },
+    {
+      "name": "a discovered chapter can be reopened from the bouquet",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "orientation change resizes the scene",
+      "pass": true,
+      "detail": "[844,390]"
+    },
+    {
+      "name": "hidden tab suspends animation and audio, then resumes",
+      "pass": true,
+      "detail": "[[52.01581266666634,\"suspended\"],52.01581266666634,[52.23257933333303,\"running\"]]"
+    },
+    {
+      "name": "all quality tiers render",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "reduced-motion preference is honoured",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "2D fallback tells the whole story",
+      "pass": true,
+      "detail": "9 pages"
+    },
+    {
+      "name": "no uncaught application errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "no network requests (fully self-contained)",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {
+    "low": {
+      "chapter": {
+        "tier": "low",
+        "fps": 4.5849917935291815,
+        "drawCalls": 34,
+        "triangles": 52480,
+        "geometries": 34,
+        "textures": 3,
+        "programs": 15,
+        "activeGlyphs": 7477,
+        "totalRoseGlyphs": 37831,
+        "pixelRatio": 0.83
+      },
+      "finale": {
+        "tier": "low",
+        "fps": 3.1723396155728643,
+        "drawCalls": 96,
+        "triangles": 158806,
+        "geometries": 96,
+        "textures": 3,
+        "programs": 16,
+        "activeGlyphs": 17730,
+        "totalRoseGlyphs": 37831,
+        "pixelRatio": 0.83
+      }
+    },
+    "medium": {
+      "chapter": {
+        "tier": "medium",
+        "fps": 3.000051429453076,
+        "drawCalls": 41,
+        "triangles": 64144,
+        "geometries": 34,
+        "textures": 7,
+        "programs": 17,
+        "activeGlyphs": 11777,
+        "totalRoseGlyphs": 59673,
+        "pixelRatio": 1
+      },
+      "finale": {
+        "tier": "medium",
+        "fps": 2.3857560818886916,
+        "drawCalls": 103,
+        "triangles": 204692,
+        "geometries": 96,
+        "textures": 7,
+        "programs": 18,
+        "activeGlyphs": 37822,
+        "totalRoseGlyphs": 59673,
+        "pixelRatio": 1
+      }
+    },
+    "high": {
+      "chapter": {
+        "tier": "high",
+        "fps": 2.8572108859734757,
+        "drawCalls": 41,
+        "triangles": 76026,
+        "geometries": 34,
+        "textures": 7,
+        "programs": 17,
+        "activeGlyphs": 17107,
+        "totalRoseGlyphs": 86938,
+        "pixelRatio": 1
+      },
+      "finale": {
+        "tier": "high",
+        "fps": 2.5985172702969788,
+        "drawCalls": 103,
+        "triangles": 278438,
+        "geometries": 96,
+        "textures": 7,
+        "programs": 18,
+        "activeGlyphs": 72608,
+        "totalRoseGlyphs": 86938,
+        "pixelRatio": 1
+      }
+    }
+  }
+}
