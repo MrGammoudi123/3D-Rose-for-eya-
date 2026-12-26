@@ -1,50 +1,50 @@
-# A Garden Written for You
+# A Garden Written for You · V2 — A Garden That Remembers
 
-A 3D love letter from Iheb to Eya. Every rose is written out of the words of its chapter.
-Since 1 June 2026.
+A 3D love letter from Iheb to Eya, since 1 June 2026. Built on the V1 repository.
+
+> *"ena warda w enty farachaa"* — Eya is the rose. Iheb is the butterfly.
+
+## Open it
+
+* **Gift / offline:** open `dist/index.html` (one self-contained file, no server, no internet).
+* **Develop:**
 
 ```sh
 npm install
-npm run dev                 # preview
-npm run build               # dist/index.html (self-contained)
-node --test tests/time.test.mjs
-node tests/e2e.mjs chromium # or webkit   (npx playwright install chromium webkit)
-node scripts/screenshots.mjs
-node scripts/export-film.mjs film.mp4 --res=720
+npm run dev                      # live preview  (?scene=1…9 jumps to a chapter, dev only)
+npm run build                    # dist/index.html
+node --test tests/time.test.mjs  # calendar and timezone tests
+node tests/e2e.mjs chromium      # or webkit — needs: npx playwright install --with-deps chromium webkit
+node scripts/screenshots.mjs     # stills into deliverables/screenshots
+node scripts/record.mjs          # highlight film (needs ffmpeg or `npm i --no-save ffmpeg-static`)
+node scripts/package.mjs         # source ZIP + standalone HTML into deliverables/
 ```
 
-* Edit the words: `src/content/loveLetter.ts` → see [docs/PERSONALIZATION.md](docs/PERSONALIZATION.md)
-* What was tested, measured and not tested: [docs/TEST_REPORT.md](docs/TEST_REPORT.md)
-* Licences: [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md)
+URL switches: `?q=low|medium|high` quality, `?reduced` less motion, `?film` hands-free without UI,
+`?fallback` the 2D version.
 
-## How she experiences it
+## The journey
 
-A single **E** in the dark → her name, made of small letters → the date falls into a golden seed →
-a stem grows and the first rose writes itself → five more chapters → the roses gather into a bouquet
-tied with a ribbon of their names → a seventh bud that is deliberately unfinished → *Eya, n7ebek.* →
-a signature and a live counter.
+first letter → seed → **7 roses** (the day we began · the butterfly is born · Hubyy & 7obiii · the same moon ·
+Maktabetna · the mirror · more every day, with one light per day and a live counter) → the **unwritten rose** →
+the bouquet and declaration → a **secret letter** ~10 s later → free exploration.
 
-Touch: tap "Kammel" (or the night sky) to turn the page · drag to look around · pinch/scroll to lean in ·
-press and hold a pulsing rose for its secret · touch a falling petal, the ribbon or the bud.
+*Spoiler — do not tell her about the letter.*
 
-*Spoiler — do not tell her:* after the signature, one small golden light appears for **every day** since
-1 June, arranged like the seeds of a flower. Today's pulses. Touch one to see its date. Each time she
-comes back there are more.
+Three ways to live it: at her own pace (buttons and touch), `khalliha temchi` (plays by itself), and
+free exploration afterwards (`❀ El jnina`: revisit anything, real Tunis-time sky, photo mode,
+collected memories, her own written flower).
 
-## Structure
+## Publishing and privacy
 
-```
-src/content/loveLetter.ts   all words, dates, colours
-src/core/                   Experience (engine), cameraDirector, time
-src/story/script.ts         scenes, beats and the film cut
-src/garden/                 petal surface (TS + GLSL), rose, stem/leaves
-src/typography/             SDF glyph atlas, word clouds, letters-to-sentence flight
-src/shaders/  src/render/   GLSL, bloom/grade pass
-src/scene/  src/audio/      atmosphere, ribbon, lights · original procedural score
-src/fallback/               2D canvas version for devices without WebGL2
-```
+No backend, analytics, external request or permission. Progress and her written flowers stay in
+`localStorage` on her device and are **not** sent to Iheb. **Anyone who receives the file or a hosted link can
+read every message in its source**, so prefer sending the file directly. To host it, upload `dist/` to any static
+host *behind server-side access control*. A public repository also publishes these words. Nothing has been
+deployed or pushed by this work.
 
-Technique in brief: each petal is a parametric surface evaluated identically on CPU and GPU. Letters are
-instanced quads with a runtime SDF atlas, laid out in rows by arc length so they read as text in close-up.
-When a sentence opens, matching letters start from real petal positions, fly in screen space and land on
-the exact boxes of the DOM text, which then takes over for crisp reading.
+## Documents
+
+[Changelog](docs/CHANGELOG.md) · [Technical report](docs/TECHNICAL_REPORT.md) ·
+[Test report](docs/TEST_REPORT.md) · [Personalisation](docs/PERSONALIZATION.md) ·
+[Licences](docs/THIRD_PARTY_LICENSES.md)

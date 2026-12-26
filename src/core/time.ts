@@ -63,3 +63,19 @@ export function storyDayLabel(startDate: string, n: number): string {
   const p = (v: number) => String(v).padStart(2, "0");
   return `${p(date.getUTCDate())} · ${p(date.getUTCMonth() + 1)} · ${date.getUTCFullYear()}`;
 }
+
+/** 0..23.99 wall-clock hour in a zone. */
+export function tunisHour(now: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(now));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  return (get("hour") % 24) + get("minute") / 60;
+}
+
+/** Story day number of a calendar date (start date = 1). */
+export function dayNumberOf(startDate: string, date: string): number {
+  const utc = (d: string) => {
+    const [y, m, day] = d.split("-").map(Number);
+    return Date.UTC(y, m - 1, day);
+  };
+  return Math.round((utc(date) - utc(startDate)) / 86400000) + 1;
+}

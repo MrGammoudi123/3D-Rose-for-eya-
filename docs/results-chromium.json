@@ -1,263 +1,308 @@
 {
-  "engine": "chromium",
-  "version": "161.0.8219.4",
-  "date": "2026-12-26T01:27:11.886Z",
-  "buildBytes": 992025,
-  "results": [
-    {
-      "name": "[320] first letter scene loads",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[320] every chapter message and the finale appear",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[320] no clipped text or text/button overlap",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[320] finale stays on screen",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[320] live counter matches Africa/Tunis reference",
-      "pass": true,
-      "detail": "shows \"208nhar02sa3a23d9i9a55theniya\", expected 208 days"
-    },
-    {
-      "name": "[320] one light per day appears",
-      "pass": true,
-      "detail": "209 lights"
-    },
-    {
-      "name": "[320] six roses and one unfinished bud exist",
-      "pass": true,
-      "detail": "[[6049,1,0.86],[5421,1,0.74],[6400,1,0.96],[5110,1,0.68],[6003,1,0.92],[5669,1,0.8],[3179,1,0.28]]"
-    },
-    {
-      "name": "[320] replay x3 does not leak geometries/textures",
-      "pass": true,
-      "detail": "geometries 97→98, textures 3→3"
-    },
-    {
-      "name": "[390] first letter scene loads",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[390] every chapter message and the finale appear",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[390] no clipped text or text/button overlap",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[390] finale stays on screen",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "[390] live counter matches Africa/Tunis reference",
-      "pass": true,
-      "detail": "shows \"208nhar02sa3a24d9i9a54theniya\", expected 208 days"
-    },
-    {
-      "name": "[390] one light per day appears",
-      "pass": true,
-      "detail": "209 lights"
-    },
-    {
-      "name": "[390] six roses and one unfinished bud exist",
-      "pass": true,
-      "detail": "[[6049,1,0.86],[5421,1,0.74],[6400,1,0.96],[5110,1,0.68],[6003,1,0.92],[5669,1,0.8],[3179,1,0.28]]"
-    },
-    {
-      "name": "[390] replay x3 does not leak geometries/textures",
-      "pass": true,
-      "detail": "geometries 97→98, textures 3→3"
-    },
-    {
-      "name": "sound starts from the invitation tap",
-      "pass": true,
-      "detail": "[true,\"running\"]"
-    },
-    {
-      "name": "sound can be muted",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "sound can be re-enabled",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "press and hold on a rose opens its secret",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "secret closes again",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "accessible button opens the secret without long-press",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "guided mode can be paused",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "guided mode resumes",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "drag orbits the bouquet",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "scroll zooms in",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "two-finger pinch zooms",
-      "pass": true,
-      "detail": "0.55 → 1.10"
-    },
-    {
-      "name": "a discovered chapter can be reopened from the bouquet",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "orientation change resizes the scene",
-      "pass": true,
-      "detail": "[844,390]"
-    },
-    {
-      "name": "hidden tab suspends animation and audio, then resumes",
-      "pass": true,
-      "detail": "[[52.01581266666634,\"suspended\"],52.01581266666634,[52.23257933333303,\"running\"]]"
-    },
-    {
-      "name": "all quality tiers render",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "reduced-motion preference is honoured",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "2D fallback tells the whole story",
-      "pass": true,
-      "detail": "9 pages"
-    },
-    {
-      "name": "no uncaught application errors",
-      "pass": true,
-      "detail": ""
-    },
-    {
-      "name": "no network requests (fully self-contained)",
-      "pass": true,
-      "detail": ""
-    }
-  ],
-  "metrics": {
-    "low": {
-      "chapter": {
-        "tier": "low",
-        "fps": 4.5849917935291815,
-        "drawCalls": 34,
-        "triangles": 52480,
-        "geometries": 34,
-        "textures": 3,
-        "programs": 15,
-        "activeGlyphs": 7477,
-        "totalRoseGlyphs": 37831,
-        "pixelRatio": 0.83
-      },
-      "finale": {
-        "tier": "low",
-        "fps": 3.1723396155728643,
-        "drawCalls": 96,
-        "triangles": 158806,
-        "geometries": 96,
-        "textures": 3,
-        "programs": 16,
-        "activeGlyphs": 17730,
-        "totalRoseGlyphs": 37831,
-        "pixelRatio": 0.83
-      }
-    },
-    "medium": {
-      "chapter": {
-        "tier": "medium",
-        "fps": 3.000051429453076,
-        "drawCalls": 41,
-        "triangles": 64144,
-        "geometries": 34,
-        "textures": 7,
-        "programs": 17,
-        "activeGlyphs": 11777,
-        "totalRoseGlyphs": 59673,
-        "pixelRatio": 1
-      },
-      "finale": {
-        "tier": "medium",
-        "fps": 2.3857560818886916,
-        "drawCalls": 103,
-        "triangles": 204692,
-        "geometries": 96,
-        "textures": 7,
-        "programs": 18,
-        "activeGlyphs": 37822,
-        "totalRoseGlyphs": 59673,
-        "pixelRatio": 1
-      }
-    },
-    "high": {
-      "chapter": {
-        "tier": "high",
-        "fps": 2.8572108859734757,
-        "drawCalls": 41,
-        "triangles": 76026,
-        "geometries": 34,
-        "textures": 7,
-        "programs": 17,
-        "activeGlyphs": 17107,
-        "totalRoseGlyphs": 86938,
-        "pixelRatio": 1
-      },
-      "finale": {
-        "tier": "high",
-        "fps": 2.5985172702969788,
-        "drawCalls": 103,
-        "triangles": 278438,
-        "geometries": 96,
-        "textures": 7,
-        "programs": 18,
-        "activeGlyphs": 72608,
-        "totalRoseGlyphs": 86938,
-        "pixelRatio": 1
-      }
-    }
+ "browser": "chromium",
+ "rendering": "software (headless, no GPU)",
+ "date": "2026-12-26T04:08:27.612Z",
+ "passed": 39,
+ "failed": 0,
+ "results": [
+  {
+   "title": "opening starts in the dark with the three lines",
+   "ok": true,
+   "note": "",
+   "ms": 304
+  },
+  {
+   "title": "touching the letter plants the seed and grows rose 1",
+   "ok": true,
+   "note": "",
+   "ms": 1775
+  },
+  {
+   "title": "tapping the floating letter itself also starts the story and the sound",
+   "ok": true,
+   "note": "",
+   "ms": 46
+  },
+  {
+   "title": "closing a secret keeps what she already opened in the shop",
+   "ok": true,
+   "note": "",
+   "ms": 1146
+  },
+  {
+   "title": "automatic mode plays the whole story to the declaration and the secret letter",
+   "ok": true,
+   "note": "380s of story time, no input",
+   "ms": 28561
+  },
+  {
+   "title": "secret letter: the three first letters spell EYA",
+   "ok": true,
+   "note": "",
+   "ms": 5
+  },
+  {
+   "title": "interactive mode can be completed with the on-screen buttons alone",
+   "ok": true,
+   "note": "27 button presses",
+   "ms": 46831
+  },
+  {
+   "title": "butterfly is born from letters in rose 2 and stays for every later chapter",
+   "ok": true,
+   "note": "",
+   "ms": 12659
+  },
+  {
+   "title": "butterfly follows a slow mouse and lands near a resting finger",
+   "ok": true,
+   "note": "15 px from fingertip",
+   "ms": 187
+  },
+  {
+   "title": "landing bends the petal",
+   "ok": true,
+   "note": "",
+   "ms": 63
+  },
+  {
+   "title": "all seven story roses are reachable and each has a discoverable secret",
+   "ok": true,
+   "note": "",
+   "ms": 23198
+  },
+  {
+   "title": "press and hold on a rose opens its secret",
+   "ok": true,
+   "note": "",
+   "ms": 54
+  },
+  {
+   "title": "typography streams form a heart; words can be touched",
+   "ok": true,
+   "note": "",
+   "ms": 951
+  },
+  {
+   "title": "water answers a touch and the constellation completes",
+   "ok": true,
+   "note": "",
+   "ms": 1435
+  },
+  {
+   "title": "stationery shop: six objects work by touch and by button",
+   "ok": true,
+   "note": "",
+   "ms": 1117
+  },
+  {
+   "title": "the shop stays within a phone-sized draw budget",
+   "ok": true,
+   "note": "155 draw calls",
+   "ms": 2191
+  },
+  {
+   "title": "calculator text and receipt are the approved ones",
+   "ok": true,
+   "note": "",
+   "ms": 1
+  },
+  {
+   "title": "mirror opens by touch; all six fragments are touchable; crystal EYA appears",
+   "ok": true,
+   "note": "",
+   "ms": 1027
+  },
+  {
+   "title": "counter and memory lights follow the Africa/Tunis calendar",
+   "ok": true,
+   "note": "209 lights",
+   "ms": 105
+  },
+  {
+   "title": "unwritten rose stays closed and the butterfly folds its wings on it",
+   "ok": true,
+   "note": "",
+   "ms": 16
+  },
+  {
+   "title": "final bouquet holds all seven roses, the unwritten one and the ribbon",
+   "ok": true,
+   "note": "",
+   "ms": 9
+  },
+  {
+   "title": "secret letter appears about 10 s after the declaration",
+   "ok": true,
+   "note": "",
+   "ms": 4654
+  },
+  {
+   "title": "free exploration: revisit roses and set pieces",
+   "ok": true,
+   "note": "",
+   "ms": 7285
+  },
+  {
+   "title": "real-time garden and personal letter flower",
+   "ok": true,
+   "note": "",
+   "ms": 1165
+  },
+  {
+   "title": "progress and mute preference survive a reload",
+   "ok": true,
+   "note": "",
+   "ms": 1739
+  },
+  {
+   "title": "photo mode exports real PNGs in portrait and landscape",
+   "ok": true,
+   "note": "864x1152 1152x864",
+   "ms": 3745
+  },
+  {
+   "title": "sound starts on a gesture and replays never duplicate the engine",
+   "ok": true,
+   "note": "AudioContext running (not listened to)",
+   "ms": 1540
+  },
+  {
+   "title": "repeated replays of the set pieces do not leak GPU resources",
+   "ok": true,
+   "note": "geometries 145→145, textures 9→9",
+   "ms": 17182
+  },
+  {
+   "title": "layout 1920x1080: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 30231
+  },
+  {
+   "title": "layout 1366x768: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 30655
+  },
+  {
+   "title": "layout 360x800: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 20950
+  },
+  {
+   "title": "layout 390x844: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 23917
+  },
+  {
+   "title": "layout 412x915: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 20816
+  },
+  {
+   "title": "layout 768x1024: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 22017
+  },
+  {
+   "title": "layout 844x390: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 20322
+  },
+  {
+   "title": "reduced motion: story is navigable",
+   "ok": true,
+   "note": "",
+   "ms": 3071
+  },
+  {
+   "title": "without WebGL the fallback tells the complete story",
+   "ok": true,
+   "note": "",
+   "ms": 3100
+  },
+  {
+   "title": "no external requests",
+   "ok": true,
+   "note": "",
+   "ms": 0
+  },
+  {
+   "title": "no runtime or shader errors",
+   "ok": true,
+   "note": "",
+   "ms": 0
   }
+ ],
+ "perf": {
+  "1920x1080": {
+   "frame": 28,
+   "calls": 142,
+   "triangles": 196144,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 17
+  },
+  "1366x768": {
+   "frame": 28,
+   "calls": 142,
+   "triangles": 196144,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 17
+  },
+  "360x800": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196146,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 18
+  },
+  "390x844": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196146,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 18
+  },
+  "412x915": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196146,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 18
+  },
+  "768x1024": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196146,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 16
+  },
+  "844x390": {
+   "frame": 28,
+   "calls": 142,
+   "triangles": 196144,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 17
+  }
+ }
 }

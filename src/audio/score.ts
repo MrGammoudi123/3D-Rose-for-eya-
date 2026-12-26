@@ -25,6 +25,8 @@ const MOTIFS: [number, number, number][][] = [
 ];
 const BAR = 4.4;
 
+export type Sfx = "drop" | "door" | "pencil" | "page" | "click" | "paper" | "crystal" | "wave" | "heart" | "wing" | "cricket" | "sunrise";
+
 export class Score {
   private master: GainNode;
   private dry: GainNode;
@@ -122,6 +124,53 @@ export class Score {
   }
 
   /** tiny sounds: letters settling, petals opening */
+  /** short synthesised effects, each tied to a visible event */
+  private lastSfx: Record<string, number> = {};
+  sfx(kind: Sfx, t = this.ctx.currentTime) {
+    // never stack duplicates
+    if (t - (this.lastSfx[kind] ?? -9) < (kind === "wing" ? 0.45 : 0.09)) return;
+    this.lastSfx[kind] = t;
+    const tone = (f: number, at: number, dur: number, vel: number, type: OscillatorType = "sine", to = f) => {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f, at);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, to), at + dur);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(vel, at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(g);
+      g.connect(this.dry);
+      g.connect(this.wet);
+      o.start(at);
+      o.stop(at + dur + 0.05);
+    };
+    const hiss = (freq: number, at: number, dur: number, vel: number, q = 1, type: BiquadFilterType = "bandpass") => {
+      const n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      n.buffer = this.noise;
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(vel, at + Math.min(0.03, dur / 3));
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      n.connect(f).connect(g).connect(this.dry);
+      n.start(at, Math.random());
+      n.stop(at + dur + 0.05);
+    };
+    if (kind === "drop") { tone(520, t, 0.28, 0.09, "sine", 1300); tone(900, t + 0.09, 0.35, 0.04, "sine", 700); }
+    else if (kind === "door") { tone(1568, t, 1.6, 0.07); tone(2093, t + 0.14, 1.8, 0.06); tone(3136, t + 0.14, 0.7, 0.015); }
+    else if (kind === "pencil") for (let k = 0; k < 14; k++) hiss(2600 + Math.random() * 1800, t + 0.9 + k * 0.17 + Math.random() * 0.05, 0.11, 0.035, 2);
+    else if (kind === "page") { hiss(1800, t, 0.42, 0.06, 0.7); hiss(3400, t + 0.2, 0.3, 0.04, 0.8); }
+    else if (kind === "click") for (let k = 0; k < 6; k++) tone(1150 + k * 40, t + k * 0.11, 0.05, 0.04, "square", 900);
+    else if (kind === "paper") { hiss(2200, t, 0.55, 0.07, 0.6); hiss(900, t + 0.35, 0.4, 0.04, 0.6); }
+    else if (kind === "crystal") for (const [f, a] of [[1318, 0.05], [1976, 0.035], [2637, 0.02], [1325, 0.03]]) tone(f, t, 2.6, a);
+    else if (kind === "wave") for (let k = 0; k < 7; k++) tone([587, 740, 880, 1175, 1480, 1760, 2349][k], t + k * 0.09, 1.8, 0.028);
+    else if (kind === "heart") for (const d of [0, 0.28, 1.1, 1.38]) tone(70, t + d, 0.22, 0.2, "sine", 42);
+    else if (kind === "wing") for (let k = 0; k < 3; k++) hiss(700, t + k * 0.11, 0.07, 0.012, 1.2, "lowpass");
+    else if (kind === "cricket") for (let k = 0; k < 4; k++) tone(4300, t + k * 0.055, 0.04, 0.008);
+    else if (kind === "sunrise") [392, 494, 587, 784, 988].forEach((f, k) => tone(f, t + k * 0.35, 3.2, 0.035, "triangle"));
+  }
+
   settle(t = this.ctx.currentTime) {
     for (let i = 0; i < 7; i++) this.bell(86 + [0, 4, 7, 9, 12, 16, 19][(i * 3) % 7], t + i * 0.11, 0.22);
   }

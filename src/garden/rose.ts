@@ -40,6 +40,8 @@ export interface RoseOptions {
   density: number;
   petals?: number;
   unfinished?: number;
+  /** white translucent petals (the unwritten rose) */
+  ghost?: boolean;
 }
 
 interface GlyphRec {
@@ -79,6 +81,12 @@ export class Rose {
   fadeTarget = 1;
   lod = 1;
   readonly restBloom: number;
+  private dew: THREE.InstancedMesh | null = null;
+  private dewAt: { petal: number; u: number; v: number; s: number }[] = [];
+  private dewState = -1;
+  private perchPetal = 0;
+  /** weight of something resting on the perch petal */
+  weight = 0;
 
   constructor(atlas: GlyphAtlas, shared: Uniforms, private opts: RoseOptions) {
     this.restBloom = opts.bloom;
@@ -96,6 +104,8 @@ export class Rose {
       uUnfinished: { value: opts.unfinished ?? 0 },
       uDrift: { value: 0 },
       uDim: { value: 0 },
+      uGhost: { value: opts.ghost ? 1 : 0 },
+      uPerch: { value: new THREE.Vector4(0, 0, 0, 0) },
       uDeep: c(opts.palette.deep),
       uMid: c(opts.palette.mid),
       uLight: c(opts.palette.light),
@@ -109,6 +119,8 @@ export class Rose {
         fragmentShader: PETAL_SURF_FRAG,
         uniforms: this.uniforms,
         side: THREE.DoubleSide,
+        transparent: !!opts.ghost,
+        depthWrite: !opts.ghost,
       }),
     );
     this.glyphs.frustumCulled = this.surface.frustumCulled = false;
@@ -116,6 +128,91 @@ export class Rose {
     this.head.add(this.surface, this.glyphs);
     this.stem = new Stem(atlas, shared, opts.seed, opts.text, opts.density, opts.palette);
     this.head.add(this.stem.sepals);
+    // the outer petal the butterfly likes: the one facing up and forward
+    let best = -9;
+    this.petals.forEach((p, i) => {
+      if (p.a[1] < 0.62) return;
+      const q = petalPoint(0, 0.93, p, opts.bloom);
+      const score = q[1] * 0.5 + q[2] - Math.abs(q[0]) * 0.3 - i * 0.001;
+      if (score > best) {
+        best = score;
+        this.perchPetal = i;
+      }
+    });
+    if (!opts.ghost) this.buildDew();
+  }
+
+  private buildDew() {
+    const r = rng(this.opts.seed * 13 + 1);
+    const outer = this.petals.map((p, i) => ({ p, i })).filter((o) => o.p.a[1] > 0.55);
+    for (let k = 0; k < 13; k++) this.dewAt.push({ petal: outer[Math.floor(r() * outer.length)].i, u: (r() - 0.5) * 1.2, v: 0.55 + r() * 0.34, s: 0.016 + r() * r() * 0.03 });
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uFade: this.uniforms.uFade, uTint: this.uniforms.uLight },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * mat3(instanceMatrix) * normal); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+      // a tiny lens: dark at the top, the flower's light gathered at the bottom, two sharp glints
+      fragmentShader: `uniform float uFade; uniform vec3 uTint; varying vec3 vN, vV; void main(){
+        vec3 n = normalize(vN), V = normalize(vV);
+        float f = pow(1.0 - max(dot(n, V), 0.0), 2.5);
+        vec3 col = mix(uTint * 1.15, vec3(0.08, 0.03, 0.08), smoothstep(-0.55, 0.45, n.y));
+        col += vec3(0.75, 0.85, 1.0) * f;
+        float g = pow(max(dot(n, normalize(vec3(-0.4, 0.65, 0.65))), 0.0), 60.0) + 0.6 * pow(max(dot(n, normalize(vec3(0.3, -0.5, 0.8))), 0.0), 90.0);
+        col += vec3(1.0) * g;
+        gl_FragColor = vec4(col, clamp(0.3 + f * 0.55 + g, 0.0, 1.0) * uFade); }`,
+    });
+    this.dew = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 10), mat, this.dewAt.length);
+    this.dew.frustumCulled = false;
+    this.dew.renderOrder = 3;
+    this.head.add(this.dew);
+  }
+
+  private placeDew() {
+    if (!this.dew) return;
+    const key = Math.round(this.bloom * 200) + Math.round(this.spread * 200) * 1000;
+    if (key === this.dewState) return;
+    this.dewState = key;
+    const o = new THREE.Object3D();
+    this.dewAt.forEach((d, i) => {
+      const p = this.petals[d.petal];
+      const at = (u: number, v: number) => new THREE.Vector3(...petalPoint(u, v, p, this.bloom, this.spread));
+      const a = at(d.u, d.v);
+      const n = at(d.u + 0.03, d.v).sub(a).cross(at(d.u, d.v + 0.03).sub(a)).normalize();
+      if (n.y < 0) n.negate();
+      o.position.copy(a).addScaledVector(n, d.s * 0.7);
+      o.scale.setScalar(d.s);
+      o.updateMatrix();
+      this.dew!.setMatrixAt(i, o.matrix);
+    });
+    this.dew.instanceMatrix.needsUpdate = true;
+  }
+
+  /** index of a dew drop under the ray, or -1 */
+  pickDew(ray: THREE.Raycaster): number {
+    if (!this.dew || !this.head.visible || this.assemble < 0.8) return -1;
+    const m = new THREE.Matrix4(),
+      p = new THREE.Vector3();
+    for (let i = 0; i < this.dewAt.length; i++) {
+      this.dew.getMatrixAt(i, m);
+      p.setFromMatrixPosition(m).applyMatrix4(this.head.matrixWorld);
+      if (ray.ray.distanceSqToPoint(p) < 0.006) return i;
+    }
+    return -1;
+  }
+
+  /** world position where a visitor can rest */
+  perchPoint(out: THREE.Vector3): THREE.Vector3 {
+    const p = petalPoint(0, 0.93, this.petals[this.perchPetal], this.bloom, this.spread);
+    (this.uniforms.uPerch.value as THREE.Vector4).set(p[0], p[1], p[2], this.weight);
+    this.head.updateWorldMatrix(true, false);
+    out.set(p[0], p[1] + 0.09 - this.weight * 0.1, p[2]);
+    return out.applyMatrix4(this.head.matrixWorld);
+  }
+
+  /** a petal dips and recovers when something lands */
+  land() {
+    this.weight = 1.8;
   }
 
   private buildSurface(): THREE.BufferGeometry {
@@ -295,8 +392,12 @@ export class Rose {
     u.uSpread.value = this.spread;
     u.uWarm.value = this.warm;
     u.uPulse.value = this.pulse;
+    this.weight = damp(this.weight, 0, 1.4);
+    (u.uPerch.value as THREE.Vector4).w = this.weight;
+    this.placeDew();
+    if (this.dew) this.dew.visible = this.assemble > 0.85;
     this.head.visible = (this.assemble > 0.001 || this.grow > 0.001) && this.fade > 0.01;
-    this.glyphs.visible = this.assemble > 0.001;
+    this.glyphs.visible = this.assemble > 0.001 && !this.opts.ghost;
     this.surface.visible = this.assemble > 0.2;
     const count = Math.max(1, Math.floor(this.glyphCount * this.lod));
     this.glyphs.geometry.instanceCount = count;
@@ -310,5 +411,10 @@ export class Rose {
       (m.material as THREE.Material).dispose();
     }
     this.stem.dispose();
+    if (this.dew) {
+      this.dew.geometry.dispose();
+      (this.dew.material as THREE.Material).dispose();
+      this.dew.dispose();
+    }
   }
 }

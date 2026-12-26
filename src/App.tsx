@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { Experience, UIState } from "./core/Experience";
 import Fallback from "./fallback/Fallback";
+import ExploreMenu from "./ui/ExploreMenu";
+import PhotoBar from "./ui/PhotoBar";
 import { loveLetter } from "./content/loveLetter";
 
 const params = new URLSearchParams(location.search);
 const FILM = params.has("film");
 const MANUAL = params.has("manual");
+const U = loveLetter.ui;
 
 function hasWebGL2() {
   if (params.has("fallback")) return false;
@@ -41,12 +44,14 @@ export default function App() {
     el.addEventListener("webglcontextlost", lost);
     import("./core/Experience")
       .then(({ Experience }) =>
-        dead ? null : Experience.create(el, stage.current!, {
-          film: FILM,
-          manual: MANUAL,
-          tier: FILM ? "high" : undefined,
-          reduced: params.has("reduced") || (!FILM && matchMedia("(prefers-reduced-motion: reduce)").matches),
-        }),
+        dead
+          ? null
+          : Experience.create(el, stage.current!, {
+              film: FILM,
+              manual: MANUAL,
+              tier: FILM ? "high" : undefined,
+              reduced: params.has("reduced") || (!FILM && matchMedia("(prefers-reduced-motion: reduce)").matches),
+            }),
       )
       .then((x) => {
         if (!x) return;
@@ -54,7 +59,6 @@ export default function App() {
         engine.current = window.__garden = x;
         x.subscribe(setUi);
         timer = window.setInterval(() => x.refresh(), 200);
-        // development preview: ?scene=3 jumps straight to a chapter while you edit words
         const jump = Number(params.get("scene"));
         if (import.meta.env.DEV && jump > 0) x.goto(jump, 99);
       })
@@ -74,10 +78,11 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const x = engine.current;
-      if (!x || (e.target as HTMLElement).tagName === "BUTTON") return;
-      if (e.key === "ArrowRight" || e.key === " " || e.key === "Enter") x.state().cta && (x.sceneIndex === 0 ? x.begin() : x.next());
+      const tag = (e.target as HTMLElement).tagName;
+      if (!x || tag === "BUTTON" || tag === "TEXTAREA") return;
+      if ((e.key === "ArrowRight" || e.key === " " || e.key === "Enter") && x.state().cta) x.sceneIndex === 0 && !x.started ? x.begin() : x.next();
       if (e.key === "ArrowLeft") x.back();
-      if (e.key === "Escape") x.secretFor >= 0 ? x.closeSecret() : x.free && x.returnToGarden();
+      if (e.key === "Escape") x.photo ? x.setPhoto(false) : x.secretFor >= 0 ? x.closeSecret() : x.free && x.returnToGarden();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -85,13 +90,12 @@ export default function App() {
 
   if (fallback) return <Fallback />;
   const x = engine.current;
-  const invitation = ui?.scene === 0 && ui.cta === loveLetter.openingInvitation;
 
   return (
-    <main className={`garden ${FILM ? "film" : ""}`}>
+    <main className={`garden ${FILM ? "film" : ""} ${ui && ui.chips.length && !ui.auto ? "has-chips" : ""}`}>
       <div className="frame">
         <canvas ref={canvas} aria-label={loveLetter.title} />
-        <div className={`scrim ${ui && ui.scene > 0 ? "on" : ""}`} />
+        <div className={`scrim ${ui && (ui.scene > 0 || ui.free) && !ui.photo ? "on" : ""}`} />
         <div ref={stage} className="stage" aria-live="polite" />
       </div>
 
@@ -101,20 +105,24 @@ export default function App() {
         </div>
       )}
 
-      {ui && x && !FILM && (
+      {ui && x && !FILM && ui.photo && <PhotoBar x={x} />}
+
+      {ui && x && !FILM && !ui.photo && (
         <div className="controls">
           <div className="top">
-            {ui.canBack ? (
+            {ui.canBack && !ui.free ? (
               <button className="quiet" onClick={() => x.back()}>
-                ‹ Erja3
+                {U.back}
               </button>
+            ) : ui.free ? (
+              <ExploreMenu x={x} ui={ui} />
             ) : (
               <span />
             )}
             <div className="tools">
-              {!ui.free && ui.scene > 0 && !ui.atEnd && (
-                <button className="quiet" onClick={() => x.toggleAuto()} aria-pressed={ui.auto}>
-                  {ui.auto ? "b ra7tek" : "khalliha temchi"}
+              {!ui.free && !ui.atEnd && ui.letter === "none" && (
+                <button className="quiet" onClick={() => (ui.scene === 0 && !ui.started ? (x.begin(), x.toggleAuto()) : x.toggleAuto())} aria-pressed={ui.auto}>
+                  {ui.auto ? U.manual : U.auto}
                 </button>
               )}
               {ui.auto && !ui.free && (
@@ -127,62 +135,70 @@ export default function App() {
               </button>
               <button className="quiet sound" onClick={() => x.enableSound(!ui.sound)} aria-pressed={ui.sound} aria-label="sound">
                 <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.4">
-                  <path d="M4 9.5h3.5L12 6v12l-4.500-3.500H4z" />
-                  {ui.sound ? <path d="M15.500 9c1.500 1.700 1.500 4.300 0 6M18 7c2.600 2.900 2.600 7.100 0 10" /> : <path d="M15.500 9.500l5 5m0-5l-5 5" />}
+                  <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" />
+                  {ui.sound ? <path d="M15.5 9c1.5 1.7 1.5 4.3 0 6M18 7c2.6 2.9 2.6 7.1 0 10" /> : <path d="M15.5 9.5l5 5m0-5l-5 5" />}
                 </svg>
               </button>
             </div>
           </div>
 
           <div className="bottom">
+            {ui.hint && !ui.auto && <p className="ui-hint">{ui.hint}</p>}
+            {ui.chips.length > 0 && !ui.auto && (
+              <div className="chips" role="group">
+                {ui.chips.map((c) => (
+                  <button key={c.id} className={c.done ? "done" : ""} onClick={() => x.act(c.id)} aria-label={c.id === "overview" ? "overview" : c.label}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {ui.secret === "available" && !ui.auto && (
               <button className="sirr" onClick={() => x.openSecret()}>
-                ✦ Famma sirr <small>(dghott 3al warda)</small>
+                {U.secret} {ui.world === "garden" && <small>{U.secretHint}</small>}
               </button>
             )}
             {ui.secret === "open" && (
               <button className="cta" onClick={() => x.closeSecret()}>
-                Rajja3 el 7rouf
+                {U.closeSecret}
               </button>
             )}
-            {invitation ? (
-              <button className="cta invite" onClick={() => x.begin()}>
+            {ui.letter === "offered" && !ui.auto && (
+              <button className="cta" onClick={() => x.openLetter()}>
+                {loveLetter.secretLetter.touch}
+              </button>
+            )}
+            {ui.cta && ui.letter === "none" && (
+              <button key={ui.cta} className={`cta ${ui.scene === 0 ? "invite" : ""}`} onClick={() => (ui.scene === 0 && !ui.started ? x.begin() : x.next())}>
                 {ui.cta}
               </button>
-            ) : (
-              ui.cta &&
-              ui.scene > 0 && (
-                <button className="cta" onClick={() => x.next()}>
-                  {ui.cta}
-                </button>
-              )
             )}
-            {ui.atEnd && !ui.free && (
+            {ui.scene === 0 && !ui.started && ui.completed && (
+              <button className="quiet" onClick={() => x.explore()}>
+                {U.explore}
+              </button>
+            )}
+            {ui.atEnd && (
               <div className="row">
                 <button className="cta" onClick={() => x.explore()}>
-                  Ektachef el jnina
+                  {U.explore}
                 </button>
                 <button className="quiet" onClick={() => x.replay()}>
-                  3awed men louel
+                  {U.replay}
                 </button>
               </div>
             )}
-            {ui.free && (
-              <div className="row">
-                <button className="cta" onClick={() => x.returnToGarden()}>
-                  {ui.focused >= 0 ? "Lel bouquet" : "Erja3"}
-                </button>
-                <button className="quiet" onClick={() => x.replay()}>
-                  3awed men louel
-                </button>
-              </div>
+            {ui.free && ui.focused >= 0 && (
+              <button className="cta" onClick={() => x.returnToGarden()}>
+                {U.back}
+              </button>
             )}
-            {ui.visited > 0 && !ui.atEnd && (
+            {ui.visited > 0 && !ui.atEnd && ui.letter === "none" && (
               <div className="dots" role="navigation">
-                {loveLetter.chapters.slice(0, 6).map((c, i) => (
+                {loveLetter.chapters.map((c, i) => (
                   <button
                     key={c.id}
-                    disabled={!(ui.visited & (1 << i))}
+                    disabled={!ui.free && !(ui.visited & (1 << i))}
                     className={ui.chapter === i || ui.focused === i ? "here" : ""}
                     onClick={() => (ui.free ? x.focusRose(i) : x.goChapter(i))}
                     aria-label={c.title}

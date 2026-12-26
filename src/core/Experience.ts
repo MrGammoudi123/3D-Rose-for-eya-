@@ -1,24 +1,42 @@
-/** The engine: scene graph, clock, layout, interaction and UI state. Story lives in story/script.ts */
+/**
+ * The engine: scene graph, clock, garden layout, worlds, the butterfly's behaviour,
+ * interaction and UI state. The story lives in story/script.ts, the words in content/.
+ */
 import * as THREE from "three";
-import { loveLetter } from "../content/loveLetter";
+import { loveLetter, quotes, type QuoteId } from "../content/loveLetter";
 import { buildAtlas, FONT_FAMILY, type GlyphAtlas } from "../typography/atlas";
 import { Rose, type Uniforms } from "../garden/rose";
 import { staticGlyphMesh } from "../garden/stem";
-import { shapeGeometry, wordShellGeometry, WordCloud } from "../typography/wordCloud";
-import { TextStage } from "../typography/textStage";
-import { background, DayLights, DriftingPetals, dust, farLetters, goldenThread, ribbon, Trail } from "../scene/atmosphere";
+import { shapeGeometry, WordCloud } from "../typography/wordCloud";
+import { TextStage, type Zone } from "../typography/textStage";
+import { background, DayLights, DriftingPetals, dust, farLetters, goldenThread, ribbon } from "../scene/atmosphere";
 import { Post } from "../render/post";
 import { CameraDirector, type Shot } from "./cameraDirector";
-import { Score } from "../audio/score";
-import { elapsedSince, storyDayLabel, zonedInstant } from "./time";
-import { buildFilm, buildStory, type FilmStep, type Scene } from "../story/script";
+import { Score, type Sfx } from "../audio/score";
+import { elapsedSince, storyDayLabel, tunisHour, dayNumberOf, zonedInstant } from "./time";
+import { buildStory, type Scene } from "../story/script";
+import { BirthSwarm, Butterfly, type Mood } from "../butterfly/Butterfly";
+import { Lake } from "../worlds/lake";
+import { Shop, SHOP_ORIGIN, type ShopItem } from "../worlds/shop";
+import { Mirror, MIRROR_ORIGIN } from "../worlds/mirror";
+import { HeartStreams, heartCenter } from "../worlds/heart";
+import { SecretLetter } from "../worlds/letter";
+import { GardenExtras } from "../worlds/extras";
+import { clearProgress, loadProgress, saveProgress, type Memory, type Progress } from "./storage";
 
 export type Tier = "low" | "medium" | "high";
+export type WorldName = "garden" | "heart" | "lake" | "shop" | "mirror";
+
+export interface Chip {
+  id: string;
+  label: string;
+  done?: boolean;
+}
 
 export interface UIState {
   scene: number;
   beat: number;
-  chapter: number; // -1 when not in a chapter
+  chapter: number;
   cta: string | null;
   canBack: boolean;
   sound: boolean;
@@ -26,11 +44,18 @@ export interface UIState {
   paused: boolean;
   secret: "none" | "available" | "open";
   free: boolean;
-  focused: number; // rose inspected in free mode, -1 = bouquet
+  focused: number;
   visited: number;
   reduced: boolean;
   atEnd: boolean;
   started: boolean;
+  chips: Chip[];
+  hint: string | null;
+  world: WorldName;
+  letter: "none" | "offered" | "open";
+  photo: boolean;
+  realtime: boolean;
+  completed: boolean;
 }
 
 export interface Options {
@@ -40,12 +65,22 @@ export interface Options {
   reduced?: boolean;
 }
 
+/** what the butterfly is doing when nobody is calling it */
+export type Home =
+  | { kind: "none" }
+  | { kind: "air"; spots?: [number, number][]; mood?: Mood; span?: number }
+  | { kind: "rose"; i: number }
+  | { kind: "point"; at: () => THREE.Vector3; scale: number; mood: Mood };
+
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-export const GARDEN = [V(-10.5, 0, -3), V(-6.3, 0.5, -1), V(-2.1, -0.2, 0), V(2.1, 0.35, -0.5), V(6.3, -0.1, -2), V(10.5, 0.4, -4), V(0.05, -1.25, 1.45)];
-const BOUQUET = [V(0, 0.35, 0.8), V(0.12, 2.1, -0.55), V(-1.6, 1.15, -0.1), V(1.65, 1.22, -0.2), V(-1.38, -0.66, 0.4), V(1.45, -0.55, 0.32), V(0.05, -1.3, 1.95)];
-const BQ_SCALE = [0.95, 0.82, 0.86, 0.86, 0.82, 0.84, 0.72];
+export const ROSES = loveLetter.chapters.length;
+export const UNWRITTEN = ROSES;
+export const SCENE = { opening: 0, unwritten: ROSES + 1, finale: ROSES + 2 };
+export const GARDEN = [V(-12.6, 0, -3.4), V(-8.4, 0.5, -1.4), V(-4.2, -0.2, 0), V(0, 0.3, -0.4), V(4.2, -0.1, -0.4), V(8.4, 0.4, -1.8), V(12.6, 0, -3.6), V(0.05, -1.25, 1.45)];
+const BOUQUET = [V(0, 0.3, 0.85), V(0.05, 2.15, -0.6), V(-1.5, 1.42, -0.2), V(1.52, 1.45, -0.28), V(-1.6, -0.12, 0.3), V(1.62, -0.05, 0.25), V(-0.82, -1.22, 0.85), V(0.95, -1.28, 1.5)];
+const BQ_SCALE = [0.95, 0.8, 0.82, 0.82, 0.8, 0.82, 0.74, 0.62];
 export const TIE = V(0, -3.25, 0);
-const BUD_STAGE = V(0.1, -0.45, 4.3);
+const BUD_STAGE = V(0.05, -0.35, 4.3);
 
 export function detectTier(): Tier {
   const q = new URLSearchParams(location.search).get("q");
@@ -60,30 +95,39 @@ export function detectTier(): Tier {
 export class Experience {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(35, 1, 0.1, 140);
+  camera = new THREE.PerspectiveCamera(35, 1, 0.1, 160);
   director = new CameraDirector();
   atlas!: GlyphAtlas;
   text!: TextStage;
   post: Post;
   roses: Rose[] = [];
   shared: Uniforms;
+  butterfly!: Butterfly;
+  home: Home = { kind: "none" };
+  birth: BirthSwarm | null = null;
+  lake: Lake | null = null;
+  shop: Shop | null = null;
+  mirror: Mirror | null = null;
+  heart: HeartStreams | null = null;
+  letter: SecretLetter | null = null;
+  extras!: GardenExtras;
+  world: WorldName = "garden";
   bg!: ReturnType<typeof background>;
   gold!: ReturnType<typeof dust>;
   bokeh!: ReturnType<typeof dust>;
+  far!: THREE.Object3D;
   petals!: DriftingPetals;
   ribbon!: ReturnType<typeof ribbon>;
   thread!: ReturnType<typeof goldenThread>;
   days!: DayLights;
-  trail!: Trail;
   nameCloud!: WordCloud;
-  dateCloud!: WordCloud;
-  shells: (WordCloud | null)[] = [];
   bigE!: THREE.Mesh;
-  private bigEU!: Uniforms;
   seed!: THREE.Sprite;
   seedTarget = 0;
+  dateMark!: THREE.Mesh;
+  dateTarget = 0;
   score: Score | null = null;
-  private media: HTMLAudioElement[] = [];
+  progress: Progress = loadProgress();
 
   story: Scene[] = [];
   sceneIndex = 0;
@@ -94,7 +138,6 @@ export class Experience {
   bouquetTarget = 0;
   budForward = 0;
   budForwardTarget = 0;
-  focusExtra = 0;
   warmth = 0;
   warmthTarget = 0;
   visited = new Set<number>();
@@ -106,11 +149,14 @@ export class Experience {
   sound = false;
   started = false;
   reduced = false;
-  film: FilmStep[] | null = null;
-  filmIndex = 0;
-  filmClock = 0;
-  filmCues: { t: number; kind: "bell" | "settle" | "rustle" }[] = [];
-  private petalsShown = true;
+  photo = false;
+  realtime = false;
+  chips: Chip[] = [];
+  hint: string | null = null;
+  letterState: "none" | "offered" | "open" = "none";
+  private letterTime = 0;
+  private letterHinted = false;
+  private portalState: { t: number; dur: number; mid: (() => void) | null } | null = null;
 
   res = new THREE.Vector2(1, 1);
   private listeners = new Set<(s: UIState) => void>();
@@ -119,16 +165,21 @@ export class Experience {
   private lastFrame = 0;
   private disposed = false;
   private observer: ResizeObserver;
-  private tier: Tier;
+  readonly tier: Tier;
   private pixelScale = 1;
-  private frames: number[] = [];
   private slowFor = 0;
-  private lodBase: number;
+  private lodBase = 1;
   private ring: HTMLDivElement;
   private counterText = "";
   private press: { x: number; y: number; t: number; moved: number; rose: number; fired: boolean; id: number } | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
   private pinch = 0;
+  private finger = { x: 0, y: 0, moved: -99, still: 0, down: false };
+  private airSpot = 0;
+  private airClock = 0;
+  private extraTimers: { t: number; fn: () => void }[] = [];
+  /** frames-per-second samples of real animation frames, for honest measurement */
+  fps = 0;
 
   static async create(canvas: HTMLCanvasElement, textRoot: HTMLElement, opts: Options = {}) {
     await Promise.all([
@@ -137,6 +188,7 @@ export class Experience {
       document.fonts.load(`500 20px "${FONT_FAMILY}"`),
       document.fonts.load(`italic 500 20px "${FONT_FAMILY}"`),
       document.fonts.load(`500 30px "Caveat"`),
+      document.fonts.load(`600 30px "Caveat"`),
     ]).catch(() => undefined);
     return new Experience(canvas, textRoot, opts);
   }
@@ -144,7 +196,7 @@ export class Experience {
   private constructor(
     private canvas: HTMLCanvasElement,
     private textRoot: HTMLElement,
-    opts: Options,
+    private opts: Options,
   ) {
     this.tier = opts.tier ?? detectTier();
     this.reduced = opts.reduced ?? false;
@@ -152,9 +204,9 @@ export class Experience {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", alpha: false });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.info.autoReset = false;
-    const msaa = new URLSearchParams(location.search).get("msaa");
-    this.post = new Post(this.renderer, msaa !== null ? Number(msaa) : this.tier === "high" ? 4 : this.tier === "medium" ? 2 : 0, this.tier !== "low");
-    this.lodBase = 1;
+    this.renderer.shadowMap.enabled = this.tier !== "low";
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.post = new Post(this.renderer, this.tier === "high" ? 4 : this.tier === "medium" ? 2 : 0, this.tier !== "low");
     this.atlas = buildAtlas();
     this.shared = {
       uTime: { value: 0 },
@@ -181,14 +233,12 @@ export class Experience {
     this.observer.observe(canvas.parentElement!);
     this.resize();
     this.bind();
-    this.director.pose = { target: GARDEN[0].clone().add(V(-1.6, 6, 0)), az: 0, el: 0.02, dist: 44, sx: 0, sy: 0 };
+    this.director.pose = { target: GARDEN[0].clone().add(V(0, 6, 0)), az: 0, el: 0.02, dist: 30, sx: 0, sy: 0 };
     if (opts.film) {
-      this.film = buildFilm();
       this.auto = true;
       this.started = true;
-      this.text.pace = 1.6;
-      this.startFilmStep(0);
-    } else this.goto(0, 0);
+    }
+    this.goto(0, 0);
     this.step(0);
     if (!opts.manual) this.raf = requestAnimationFrame(this.loop);
   }
@@ -197,38 +247,45 @@ export class Experience {
 
   private build() {
     const L = loveLetter;
+    const low = this.tier === "low";
     const density = this.tier === "high" ? 1 : this.tier === "medium" ? 0.66 : 0.4;
-    const allText = L.chapters.map((c) => c.messages.join(" ")).join(" ");
+    const allText = L.chapters.map((c) => c.narration.join(" ")).join(" ").replace(/\n/g, " ");
     this.bg = background(this.shared);
     this.scene.add(this.bg.mesh);
-    const far = farLetters(this.shared, this.atlas, allText, this.tier === "low" ? 220 : 520);
-    this.scene.add(far);
-    this.gold = dust(this.shared, this.tier === "low" ? 260 : 700, 11, 0.06, 0.75, V(40, 14, 16), 0);
-    this.bokeh = dust(this.shared, this.tier === "low" ? 18 : 44, 23, 0.75, 0.075, V(46, 16, 10), 1);
+    this.far = farLetters(this.shared, this.atlas, allText, low ? 220 : 520);
+    this.scene.add(this.far);
+    this.gold = dust(this.shared, low ? 260 : 700, 11, 0.06, 0.75, V(44, 14, 16), 0);
+    this.bokeh = dust(this.shared, low ? 18 : 44, 23, 0.75, 0.075, V(50, 16, 10), 1);
     this.bokeh.points.position.z = -9;
     this.scene.add(this.gold.points, this.bokeh.points);
 
-    L.chapters.slice(0, 6).forEach((ch) => {
-      const text = [...ch.messages, ...ch.personalMemories, ch.secretMessage, ch.title].filter(Boolean).join(" ");
+    // each rose is written from its own chapter's words
+    const chapterWords = [
+      [quotes.sbah.text],
+      [quotes.warda.text, "Farachaa"],
+      ["Hubyy 7obiii Rou7i 7abibi Eyaaa Iheb Nhbkk N7bk"],
+      [quotes.gamra.text, quotes.rouhGamra.text],
+      [quotes.maktba1.text, quotes.maktba3.text],
+      [quotes.hnin.text, "3inaya"],
+      [quotes.akther1.text, quotes.akther2.text],
+    ];
+    L.chapters.forEach((ch, i) => {
+      const text = [...ch.narration, ...(chapterWords[i] ?? []), ch.title].join(" ").replace(/\n/g, " ");
       this.roses.push(new Rose(this.atlas, this.shared, { seed: ch.seed, palette: ch.palette, bloom: ch.bloomStage, text, density }));
     });
-    const u = L.unwrittenRose;
-    this.roses.push(
-      new Rose(this.atlas, this.shared, { seed: u.seed, palette: u.palette, bloom: 0.28, text: u.messages.join(" "), density: density * 1.1, petals: 22, unfinished: 0.2 }),
-    );
+    const u = L.unwritten;
+    // only empty shapes: the unwritten rose carries no sentences
+    this.roses.push(new Rose(this.atlas, this.shared, { seed: u.seed, palette: u.palette, bloom: 0.2, text: "· ° · ˚ · ", density: density * 0.5, petals: 22, unfinished: 0.05, ghost: true }));
     this.roses.forEach((r) => this.scene.add(r.head, r.stem.group));
 
-    const name = L.recipient;
     const c = GARDEN[0].clone().add(V(0, 6, 0));
-    const spacing = this.tier === "low" ? 7.6 : 6.2;
-    this.nameCloud = new WordCloud(this.shared, shapeGeometry(this.atlas, name, L.openingMessages.join(" "), 5.2, c, spacing * 0.62, 3), "#ffd8e8", "#f3b9a0", 0.16 * (spacing / 6.2));
-    this.dateCloud = new WordCloud(this.shared, shapeGeometry(this.atlas, L.finale.date, "1juin2026netfakernaa7na", 5.9, c, spacing * 0.7, 4), "#e9bf83", "#fff0d0", 0.14 * (spacing / 6.2));
-    this.scene.add(this.nameCloud.mesh, this.dateCloud.mesh);
+    const spacing = low ? 7.6 : 6.2;
+    this.nameCloud = new WordCloud(this.shared, shapeGeometry(this.atlas, L.recipient, L.opening.lines.join(" "), 5.2, c, spacing * 0.62, 3), "#ffd8e8", "#f3b9a0", 0.16 * (spacing / 6.2));
+    this.scene.add(this.nameCloud.mesh);
 
     // the very first letter
-    this.bigEU = { ...this.shared, uGrow: { value: 1 }, uFade: { value: 0 }, uSize: { value: 2.1 }, uColorA: { value: new THREE.Color("#ffd8e8") }, uColorB: { value: new THREE.Color("#ffe9cf") } };
-    this.bigE = staticGlyphMesh([{ p: V(0, 0, 0), t: V(1, 0, 0), n: V(0, 0, 1), cell: this.atlas.index(name[0]), size: 1, tone: 0.4, delay: 0 }], this.bigEU);
-    this.bigE.position.copy(c).add(V(-1.55, 0, 0.05));
+    const bigU = { ...this.shared, uGrow: { value: 1 }, uFade: { value: 0 }, uSize: { value: 2 }, uColorA: { value: new THREE.Color("#ffd27a") }, uColorB: { value: new THREE.Color("#fff0d0") } };
+    this.bigE = staticGlyphMesh([{ p: V(0, 0, 0), t: V(1, 0, 0), n: V(0, 0, 1), cell: this.atlas.index(L.recipient[0]), size: 1, tone: 0.5, delay: 0 }], bigU);
     this.scene.add(this.bigE);
 
     const cv = document.createElement("canvas");
@@ -243,83 +300,100 @@ export class Experience {
     this.seed = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
     this.scene.add(this.seed);
 
-    this.petals = new DriftingPetals(this.tier === "low" ? 9 : 16);
+    // the date, lying in the heart of the first rose
+    const dc = document.createElement("canvas");
+    dc.width = 512;
+    dc.height = 128;
+    const d = dc.getContext("2d")!;
+    d.font = `600 68px "${FONT_FAMILY}"`;
+    d.textAlign = "center";
+    d.textBaseline = "middle";
+    d.shadowColor = "#3a0010";
+    d.shadowBlur = 16;
+    d.fillStyle = "#ffe6b0";
+    const date = L.startDate.split("-").reverse().join(" · ");
+    for (let k = 0; k < 3; k++) d.fillText(date, 256, 66);
+    this.dateMark = new THREE.Mesh(new THREE.PlaneGeometry(1.08, 0.27), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(dc), transparent: true, depthWrite: false, depthTest: false, opacity: 0 }));
+    this.dateMark.renderOrder = 6;
+    this.scene.add(this.dateMark);
+
+    this.petals = new DriftingPetals(low ? 9 : 16);
     this.scene.add(this.petals.mesh);
-    this.ribbon = ribbon(this.shared, this.atlas, L.ribbonWords, TIE);
+    this.ribbon = ribbon(this.shared, this.atlas, L.finale.ribbon, TIE);
     this.scene.add(this.ribbon.mesh);
-    const thread = [0, 1, 2, 3, 4, 5].flatMap((i) => {
-      const p = GARDEN[i].clone().add(V(0, -2.1, 0.5));
-      return i < 5 ? [p, p.clone().lerp(GARDEN[i + 1].clone().add(V(0, -2.1, 0.5)), 0.5).add(V(0, -0.8, 0.6))] : [p];
+    const thread = GARDEN.slice(0, ROSES).flatMap((g0, i) => {
+      const p = g0.clone().add(V(0, -2.1, 0.5));
+      return i < ROSES - 1 ? [p, p.clone().lerp(GARDEN[i + 1].clone().add(V(0, -2.1, 0.5)), 0.5).add(V(0, -0.8, 0.6))] : [p];
     });
     this.thread = goldenThread(this.shared, this.atlas, thread, allText);
     this.scene.add(this.thread.mesh);
 
-    const start = zonedInstant(L.startDate, L.startTime, L.timeZone);
-    const days = start !== null && Date.now() >= start ? elapsedSince(start, Date.now()).days + 1 : 0;
-    this.days = new DayLights(this.shared, days, V(0, 0.7, 0));
+    this.days = new DayLights(this.shared, this.dayCount(), V(0, 0.7, 0));
     this.scene.add(this.days.points);
-    this.trail = new Trail(this.shared, this.atlas, "n7ebek");
-    this.scene.add(this.trail.points);
+
+    this.butterfly = new Butterfly();
+    this.butterfly.onLand = () => {
+      if (this.home.kind === "rose") this.roses[this.home.i].land();
+    };
+    this.butterfly.onWing = () => this.sfx("wing");
+    this.scene.add(this.butterfly.group, this.butterfly.trail);
+
+    this.extras = new GardenExtras(this.atlas, low);
+    this.scene.add(this.extras.group);
+    this.extras.restoreFlowers(this.progress.flowers);
     this.layout();
   }
 
-  /** Words of chapter `i` floating around its rose. */
-  shell(i: number): WordCloud {
-    let s = this.shells[i];
-    if (!s) {
-      const text = loveLetter.chapters.map((c) => c.messages.join(" ")).join(" ");
-      const geo = wordShellGeometry(this.atlas, text, GARDEN[i], 0.3, this.tier === "low" ? 50 : 100, 9);
-      s = new WordCloud(this.shared, geo, "#ffd8e8", "#e9bf83", 0.3);
-      s.formSpeed = 0.42;
-      this.scene.add(s.mesh);
-      this.shells[i] = s;
-    }
-    return s;
+  dayCount() {
+    const L = loveLetter;
+    const start = zonedInstant(L.startDate, L.startTime, L.timeZone);
+    return start !== null && Date.now() >= start ? elapsedSince(start, Date.now()).days + 1 : 0;
   }
 
-  private layout() {
-    const up = V(0, 1, 0);
-    const q1 = new THREE.Quaternion(),
-      spin = new THREE.Quaternion();
-    this.roses.forEach((r, i) => {
-      const delay = i === 6 ? 0.3 : i * 0.06;
-      let k = THREE.MathUtils.clamp(this.bouquet * 1.36 - delay, 0, 1);
-      k = k * k * (3 - 2 * k);
-      if (i === 6) k = 1;
-      const g = GARDEN[i],
-        b = BOUQUET[i];
-      r.head.position.lerpVectors(g, b, k);
-      r.head.position.y += Math.sin(Math.PI * k) * 1.1;
-      r.head.position.y += Math.sin(this.time * 0.55 + i * 1.7) * 0.035 * (this.reduced ? 0 : 1);
-      r.head.position.x += Math.sin(this.time * 0.37 + i) * 0.02 * (this.reduced ? 0 : 1);
-      let scale = THREE.MathUtils.lerp(1, BQ_SCALE[i], k);
-      if (i === 6) {
-        const f = this.budForward * this.budForward * (3 - 2 * this.budForward);
-        r.head.position.lerp(BUD_STAGE, f);
-        scale = THREE.MathUtils.lerp(scale, 0.86, f);
-      }
-      // the unwritten bud keeps a slender, closed teardrop shape
-      if (i === 6) r.head.scale.set(scale * 0.86, scale * 1.2, scale * 0.86);
-      else r.head.scale.setScalar(scale);
-      const nG = V(0, 0.74, 0.67);
-      const nB = b.clone().sub(V(0, -2.2, -1.8)).normalize().multiplyScalar(0.55).add(V(0, 0.18, 0.75)).normalize();
-      const n = nG.lerp(nB, k).normalize();
-      q1.setFromUnitVectors(up, n);
-      spin.setFromAxisAngle(up, i * 1.3);
-      r.head.quaternion.copy(q1).multiply(spin);
+  /* ───────────────────────── worlds ───────────────────────── */
 
-      const s = r.stem;
-      // the bud's stem stays gathered with the others
-      s.p0.set(0, -0.13 * scale, 0).applyQuaternion(r.head.quaternion).add(r.head.position);
-      s.p1.copy(s.p0).addScaledVector(n, -1.15 * scale);
-      const sx = i % 2 ? 0.5 : -0.45;
-      const g3 = g.clone().add(V(sx, -3.6, -0.5));
-      const b3 = TIE.clone().add(V(-b.x * 0.34, -1.3 - (i % 3) * 0.16, -b.z * 0.25 + 0.05));
-      s.p3.lerpVectors(g3, b3, k);
-      const g2 = g3.clone().add(V(-sx * 0.9, 1.4, 0.1));
-      const b2 = TIE.clone().add(V(b.x * 0.14, 0.75, b.z * 0.12));
-      s.p2.lerpVectors(g2, b2, k);
-    });
+  /** Enter a world. Set pieces are built on first use and released when left. */
+  setWorld(name: WorldName) {
+    const low = this.tier === "low";
+    if (name !== "lake" && this.lake) {
+      this.lake.dispose();
+      this.lake = null;
+    }
+    if (name !== "shop" && this.shop) {
+      this.shop.dispose();
+      this.shop = null;
+    }
+    if (name !== "mirror" && this.mirror) {
+      this.mirror.dispose();
+      this.mirror = null;
+    }
+    if (name !== "heart" && this.heart) {
+      this.heart.dispose();
+      this.heart = null;
+    }
+    this.world = name;
+    if (name === "lake" && !this.lake) {
+      this.lake = new Lake(GARDEN[3], low);
+      this.scene.add(this.lake.group);
+    } else if (name === "shop" && !this.shop) {
+      this.shop = new Shop(low);
+      this.shop.onSound = (s) => this.sfx(s);
+      this.scene.add(this.shop.group);
+    } else if (name === "mirror" && !this.mirror) {
+      this.mirror = new Mirror(low);
+      this.mirror.onSound = (s) => this.sfx(s);
+      this.scene.add(this.mirror.group);
+    } else if (name === "heart" && !this.heart) {
+      this.heart = new HeartStreams(this.atlas, heartCenter(GARDEN[2]), low);
+      this.scene.add(this.heart.group);
+    }
+    this.butterfly.silver = name === "lake" ? 1 : 0;
+  }
+
+  /** a wave of warm light that carries us from one world into another */
+  portal(mid: () => void, dur = 1.7) {
+    if (this.reduced) return mid();
+    this.portalState = { t: 0, dur, mid };
   }
 
   /* ───────────────────────── framing ───────────────────────── */
@@ -330,7 +404,6 @@ export class Experience {
   get portrait() {
     return this.aspect < 0.9;
   }
-  /** camera distance that fits a half-width / half-height in view */
   fit(hw: number, hh: number) {
     const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     return Math.max(hh / t, hw / (t * this.aspect));
@@ -350,10 +423,118 @@ export class Experience {
       target: V(0, this.portrait ? 0.1 : -0.35, 0),
       az: az + Math.sin(t * 0.14) * orbit,
       el,
-      dist: (this.portrait ? this.fit(2.95, 4.3) : this.fit(4.2, 3.9)) * mul,
+      dist: (this.portrait ? this.fit(3.1, 4.4) : this.fit(4.4, 3.9)) * mul,
       sx: this.portrait ? 0 : 0.16,
-      sy: this.portrait ? 0.0 : 0,
+      sy: 0,
     });
+  }
+  view(target: () => THREE.Vector3, hw: number, hh: number, az = 0, el = 0.1, sy = 0.06, sway = 0.03): Shot {
+    return (t) => ({ target: target(), az: az + Math.sin(t * 0.21) * sway, el, dist: this.fit(hw, hh), sx: this.portrait ? 0 : 0.14, sy: this.portrait ? sy : 0 });
+  }
+  shopView(item: ShopItem | null): Shot {
+    if (!item) return this.view(() => SHOP_ORIGIN.clone().add(V(0, 1.55, 0.4)), this.portrait ? 2.35 : 3.4, this.portrait ? 2.7 : 3.45, 0.04, 0.17, 0.07, 0.07);
+    const p = this.shop!.focusPoint(item);
+    return this.view(() => p, item === "door" ? 1.1 : 0.72, item === "door" ? 1.6 : 0.8, item === "notebook" ? 0.05 : 0, item === "notebook" ? 0.95 : item === "door" ? 0.05 : 0.42, 0.08, 0.015);
+  }
+  mirrorView(close = false): Shot {
+    return this.view(() => MIRROR_ORIGIN.clone().add(V(0, close ? 0.1 : 0, 0)), close ? 1.75 : 1.85, close ? 1.9 : 2.7, 0, close ? 0.06 : 0.03, close ? 0.08 : 0.04, close ? 0.02 : 0.05);
+  }
+
+  /* ───────────────────────── butterfly ───────────────────────── */
+
+  /** world position of a point on screen (-1..1) at a distance from the camera */
+  screenPoint(nx: number, ny: number, dist: number, out = new THREE.Vector3()) {
+    out.set(nx, ny, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+    return out.multiplyScalar(dist).add(this.camera.position);
+  }
+
+  /** scale at which the wings span `frac` of the screen's shorter side */
+  spanScale(frac: number, dist: number) {
+    const h = 2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    return (frac * Math.min(h, h * this.aspect)) / 2.4;
+  }
+
+  private drive(dt: number) {
+    const b = this.butterfly;
+    const d = this.camera.position.distanceTo(this.director.pose.target);
+    const touching = this.time - this.finger.moved < 2.2 || this.finger.down;
+    this.finger.still += dt;
+    const interactive = this.home.kind !== "none" && this.letterState === "none" && !this.photo;
+    if (b.visible && interactive && touching && !this.birth) {
+      // investigate slowly; if the finger rests, land on it
+      const resting = this.finger.down && this.finger.still > 0.8;
+      const r = this.canvas.getBoundingClientRect();
+      const nx = ((this.finger.x - r.left) / r.width) * 2 - 1;
+      const ny = 1 - ((this.finger.y - r.top) / r.height) * 2;
+      b.targetScale = this.spanScale(0.19, d * 0.82);
+      b.flyTo((o) => this.screenPoint(nx + (resting ? 0 : 0.12), ny + (resting ? 0.035 : 0.09), d * 0.82, o), resting ? "perched" : "curious");
+      return;
+    }
+    const h = this.home;
+    if (h.kind === "rose") {
+      const r = this.roses[h.i];
+      b.targetScale = Math.min(0.36, this.spanScale(0.24, d));
+      b.flyTo((o) => r.perchPoint(o).add(V(0, b.scale * 0.12, 0.05)), "perched");
+    } else if (h.kind === "point") {
+      b.targetScale = h.scale;
+      b.flyTo((o) => o.copy(h.at()), h.mood);
+    } else if (h.kind === "air") {
+      this.airClock -= dt;
+      if (this.airClock <= 0) {
+        this.airClock = 2 + Math.random() * 2.6;
+        this.airSpot += 1 + Math.floor(Math.random() * 2);
+      }
+      const spots = h.spots ?? [[-0.56, 0.52], [0.55, 0.64], [0.64, 0.2], [-0.62, 0.22], [0.1, 0.72]];
+      const [sx, sy] = spots[this.airSpot % spots.length];
+      // in landscape the words sit on the left, so it keeps to the right
+      const x = this.portrait ? sx : 0.34 + sx * 0.45;
+      b.targetScale = this.spanScale(h.span ?? 0.19, d * 0.8);
+      b.flyTo((o) => this.screenPoint(x, sy, d * 0.8, o), h.mood ?? "curious");
+    }
+  }
+
+  /** choose what the butterfly does; `warp` places it instantly (scene jumps) */
+  send(home: Home, warp = false) {
+    this.home = home;
+    if (home.kind === "none") return;
+    this.butterfly.show(this.screenPoint(1.3, 0.5, 8));
+    if (warp) {
+      this.camera.updateMatrixWorld();
+      this.drive(0);
+      this.butterfly.warp();
+    }
+  }
+
+  /** "farachaa" leaves the sentence and becomes the butterfly */
+  startBirth(word: HTMLElement | null) {
+    this.endBirth();
+    const d = this.camera.position.distanceTo(this.director.pose.target) * 0.78;
+    const r = this.canvas.getBoundingClientRect();
+    const sources: THREE.Vector3[] = [];
+    const spans = word ? Array.from(word.children) : [];
+    for (const s of spans) {
+      const b = s.getBoundingClientRect();
+      sources.push(this.screenPoint(((b.left + b.width / 2 - r.left) / r.width) * 2 - 1, 1 - ((b.top + b.height / 2 - r.top) / r.height) * 2, d));
+    }
+    if (!sources.length) sources.push(this.screenPoint(0.2, -0.4, d));
+    const b = this.butterfly;
+    this.home = { kind: "none" };
+    b.scale = b.targetScale = this.spanScale(0.62, d);
+    const x = this.portrait ? 0 : 0.34;
+    b.flyTo((o) => this.screenPoint(x, 0.14, d, o), "calm");
+    b.warp();
+    b.setBirth(0);
+    this.birth = new BirthSwarm(this.atlas, b, sources, this.tier === "low" ? 420 : this.tier === "medium" ? 800 : 1300);
+    this.scene.add(this.birth.mesh);
+    if (word) word.style.opacity = "0";
+    this.sfx("wave");
+  }
+
+  endBirth() {
+    if (!this.birth) return;
+    this.birth.dispose();
+    this.birth = null;
+    this.butterfly.show();
   }
 
   /* ───────────────────────── story control ───────────────────────── */
@@ -365,36 +546,47 @@ export class Experience {
     return this.sceneData.beats[this.beatIndex];
   }
 
-  /** Put the world in the state it has *before* a scene, so any scene can be entered directly. */
+  /** Put the world in the state it has before a scene, so any scene can be entered directly. */
   private stageFor(scene: number) {
     this.text.clear();
+    this.solo = false;
+    this.endBirth();
+    this.closeLetter();
     this.secretFor = -1;
     this.free = false;
     this.focused = -1;
+    this.photo = false;
+    this.setRealtime(false);
     this.director.resetUser();
-    const afterChapters = scene >= 7;
+    this.portalState = null;
+    this.post.veil = 0;
+    this.extraTimers = [];
+    this.chips = [];
+    this.hint = null;
     this.roses.forEach((r, i) => {
-      const done = i < 6 ? i + 1 < scene || afterChapters : scene > 8;
+      const done = i < ROSES ? i + 1 < scene : scene >= SCENE.finale;
       r.assembleTarget = done ? 1 : 0;
       r.growTarget = done ? 1 : 0;
       r.bloomTarget = done ? r.restBloom : 0.04;
       r.fadeTarget = 1;
       r.spreadTarget = r.warmTarget = r.driftTarget = r.dimTarget = 0;
-      r.pulse = 0;
+      r.pulse = r.weight = 0;
       r.settle();
     });
-    this.bouquet = this.bouquetTarget = scene >= 8 ? 1 : 0;
+    this.bouquet = this.bouquetTarget = scene >= SCENE.finale ? 1 : 0;
     this.budForward = this.budForwardTarget = 0;
-    this.ribbon.uniforms.uGrow.value = scene >= 8 ? 1 : 0;
+    this.ribbon.uniforms.uGrow.value = scene >= SCENE.finale ? 1 : 0;
     this.nameCloud.reset();
-    this.dateCloud.reset();
-    this.shells.forEach((s) => s?.reset());
-    this.bigEU.uFade.value = 0;
-    this.seedTarget = 0;
-    this.focusExtra = 0;
-    this.warmthTarget = 0;
+    (this.bigE.material as THREE.ShaderMaterial).uniforms.uFade.value = 0;
+    this.seedTarget = this.dateTarget = this.warmthTarget = 0;
     this.days.target = this.days.show = 0;
     this.days.pick(-1);
+    this.extras.clearTransient();
+    this.setWorld("garden");
+    // the butterfly exists from Rose 2 onward
+    if (scene > 2) this.butterfly.show(V(GARDEN[Math.min(ROSES - 1, scene - 1)].x + 1, 2, 2));
+    else this.butterfly.hide();
+    this.home = scene > 2 ? { kind: "air" } : { kind: "none" };
   }
 
   goto(scene: number, beat: number, restage = true) {
@@ -404,47 +596,52 @@ export class Experience {
     const s = this.story[scene];
     if (restage) s.enter?.();
     beat = THREE.MathUtils.clamp(beat, 0, s.beats.length - 1);
-    // replay earlier beats instantly so going back keeps the same page
-    if (restage) for (let i = 0; i < beat; i++) s.beats[i].enter();
+    // replay earlier beats instantly so that the world matches
+    for (let i = 0; i < beat; i++) {
+      this.beatIndex = i;
+      s.beats[i].enter(true);
+      s.beats[i].skip?.();
+    }
+    this.extraTimers = []; // nothing scheduled by a skipped moment may fire later
+    this.enterBeat(beat, restage && beat > 0);
+  }
+
+  private enterBeat(beat: number, instant = false) {
     this.beatIndex = beat;
     this.beatTime = 0;
-    s.beats[beat].enter();
-    if (s.chapter >= 0) this.visited.add(s.chapter);
+    this.chips = [];
+    this.hint = null;
+    const s = this.sceneData;
+    s.beats[beat].enter(instant);
+    if (instant && this.butterfly.visible && this.home.kind !== "none") this.send(this.home, true);
+    if (s.chapter >= 0 && s.chapter < ROSES) this.visited.add(s.chapter);
     this.emit();
   }
 
   next() {
-    if (this.free) return;
+    if (this.free || this.portalState?.mid) return;
     if (this.secretFor >= 0) return this.closeSecret();
     const s = this.sceneData;
-    if (this.beatIndex < s.beats.length - 1) {
-      this.beatIndex++;
-      this.beatTime = 0;
-      s.beats[this.beatIndex].enter();
-      this.emit();
-    } else if (this.sceneIndex < this.story.length - 1) {
+    s.beats[this.beatIndex].leave?.();
+    if (this.beatIndex < s.beats.length - 1) this.enterBeat(this.beatIndex + 1);
+    else if (this.sceneIndex < this.story.length - 1) {
       this.text.close();
       this.sceneIndex++;
       this.beatIndex = 0;
-      this.beatTime = 0;
-      const n = this.sceneData;
-      if (n.chapter >= 0) this.visited.add(n.chapter);
-      n.enter?.();
-      n.beats[0].enter();
-      this.emit();
+      this.sceneData.enter?.();
+      this.enterBeat(0);
     }
   }
 
   back() {
     if (this.free) return this.returnToGarden();
     if (this.secretFor >= 0) return this.closeSecret();
-    if (this.beatIndex > 0 && this.sceneIndex > 0 && !this.sceneData.beats[this.beatIndex - 1].flow) this.goto(this.sceneIndex, this.beatIndex - 1);
-    else this.goto(Math.max(0, this.sceneIndex - 1), 0);
+    this.goto(this.beatIndex > 1 ? this.sceneIndex : Math.max(0, this.sceneIndex - 1), 0);
   }
 
   begin() {
     this.started = true;
-    this.enableSound(true);
+    if (this.progress.sound !== false) this.enableSound(true, false);
     this.next();
   }
 
@@ -475,10 +672,41 @@ export class Experience {
     this.emit();
   }
 
-  /* secrets */
+  /** run something after a delay on the story clock */
+  after(seconds: number, fn: () => void) {
+    this.extraTimers.push({ t: seconds, fn });
+  }
+
+  /* ───────────────────────── text helpers ───────────────────────── */
+
+  /** one quiet message at the bottom; `keep` stacks it under the previous one */
+  say(text: string, rose = -1, keep = false, cls = "message", zone: Zone = "bottom") {
+    const page = (keep && this.text.current(zone)) || this.text.page(zone);
+    const source = rose >= 0 ? (ch: string, k: number, out: THREE.Vector3) => this.roses[rose].sourceFor(ch, (k * 0.618 + 0.13) % 1, out) : null;
+    return this.text.add(page, text, cls, source, keep ? 0.15 : 0.35);
+  }
+
+  /** an authentic quotation, visibly set apart from narration */
+  quote(id: QuoteId, zone: Zone = "center", delay = 0.3, keep = false) {
+    const q = quotes[id] as { text: string; date?: string; by?: string };
+    const page = (keep && this.text.current(zone)) || this.text.page(zone, "quoted");
+    const el = this.text.add(page, q.text, "quote", null, delay, 2);
+    if (q.date) this.text.add(page, `${q.by ? q.by + " · " : ""}${q.date.split("-").reverse().join("/")}`, "quote-date", null, delay + 1, 1.2);
+    this.remember(`quote:${id}`, "quote", q.text, q.date);
+    return el;
+  }
+
+  remember(id: string, kind: Memory["kind"], text: string, date?: string) {
+    if (this.progress.memories.some((m) => m.id === id)) return;
+    this.progress.memories.push({ id, kind, text, date });
+    saveProgress(this.progress);
+  }
+
+  /* ───────────────────────── secrets ───────────────────────── */
+
   private secretRose(): number {
     const i = this.free ? this.focused : this.sceneData.chapter;
-    if (i < 0 || i > 5 || !loveLetter.chapters[i]?.secretMessage) return -1;
+    if (i < 0 || i >= ROSES || !loveLetter.chapters[i]?.secretMessage) return -1;
     if (!this.free && this.beatIndex === 0) return -1;
     return i;
   }
@@ -488,15 +716,21 @@ export class Experience {
     if (i < 0 || this.secretFor >= 0) return;
     this.secretFor = i;
     const r = this.roses[i];
-    r.spreadTarget = 1;
-    r.warmTarget = 0.6;
-    r.dimTarget = 0.38;
-    if (!this.free) this.director.go(this.hero(i, 0, 0.5, 1.28), 3);
+    const msg = loveLetter.chapters[i].secretMessage;
+    const inGarden = r.head.visible && this.world !== "shop" && this.world !== "mirror";
+    if (inGarden) {
+      r.spreadTarget = 1;
+      r.warmTarget = 0.6;
+      r.dimTarget = 0.38;
+      if (!this.free && this.world === "garden") this.director.go(this.hero(i, 0, 0.5, 1.28), 3);
+    }
     this.text.close();
     const page = this.text.page("bottom", "secret");
-    this.text.add(page, loveLetter.chapters[i].secretMessage, "message secret-text", (ch, k, out) => r.sourceFor(ch, (k * 0.37) % 1, out), 0.5, 3.4);
+    this.text.add(page, msg, "message secret-text", inGarden ? (ch, k, out) => r.sourceFor(ch, (k * 0.37) % 1, out) : null, 0.5, 3.4);
+    this.remember(`secret:${i}`, "secret", msg);
     this.score?.rustle();
     this.score?.bell(81);
+    this.sfx("heart");
     this.emit();
   }
 
@@ -507,162 +741,239 @@ export class Experience {
     this.roses[i].spreadTarget = 0;
     this.roses[i].warmTarget = 0.15;
     this.roses[i].dimTarget = 0;
-    if (!this.free) this.director.go(this.hero(i, 0, 0.38), 2.6);
     this.text.close();
     if (this.free) this.focusRose(i);
-    else {
-      const b = this.beatIndex;
-      for (let k = 0; k <= b; k++) {
-        this.beatIndex = k;
-        this.sceneData.beats[k].enter();
-      }
-      this.beatTime = 0;
-    }
-    this.emit();
+    else this.enterBeat(this.beatIndex); // re-show this moment without rebuilding the set
   }
 
-  /* free exploration */
+  /* ───────────────────────── free exploration ───────────────────────── */
+
   explore() {
-    this.roses.forEach((r) => (r.dimTarget = 0));
+    this.text.clear();
+    this.closeLetter();
+    this.setWorld("garden");
     this.free = true;
     this.focused = -1;
-    this.text.close();
-    this.roses.forEach((r) => (r.fadeTarget = 1));
+    this.chips = [];
+    this.hint = loveLetter.counter.tapHint;
+    this.roses.forEach((r) => {
+      r.dimTarget = 0;
+      r.fadeTarget = 1;
+      r.assembleTarget = r.growTarget = 1;
+      r.bloomTarget = r.restBloom;
+    });
+    this.bouquetTarget = 1;
+    this.budForwardTarget = 0;
     this.director.resetUser();
     this.director.go(this.wide(0, 0.1, 1, 0.12), 3);
     this.days.target = 1;
-    this.showDaysCaption();
+    this.send({ kind: "air" });
     this.emit();
   }
 
-  showDaysCaption() {
-    if (!this.days.count) return;
-    const p = this.text.page("bottom");
-    this.text.add(p, loveLetter.daysOfLight.caption, "message small", null, 1.2, 2.4);
-  }
-
   focusRose(i: number) {
-    this.roses.forEach((r) => (r.dimTarget = 0));
+    if (this.world !== "garden") this.setWorld("garden");
     this.focused = i;
+    this.hint = null;
+    this.chips = [];
     this.text.close();
     this.director.resetUser();
     const r = this.roses[i];
     const n = V(0, 1, 0).applyQuaternion(r.head.quaternion);
-    this.roses.forEach((o, k) => (o.fadeTarget = k === i ? 1 : 0.0));
+    this.roses.forEach((o, k) => {
+      o.dimTarget = 0;
+      o.fadeTarget = k === i ? 1 : 0;
+    });
     this.ribbon.uniforms.uFade.value = 0.15;
-    this.director.go(this.hero(i, Math.atan2(n.x, n.z), Math.max(0.1, Math.asin(n.y) - 0.12), i === 6 ? 0.75 : 0.95, 0.01), 2.6, 1.5);
-    const data = i < 6 ? loveLetter.chapters[i] : null;
-    const messages = data ? [...data.messages, ...data.personalMemories] : loveLetter.unwrittenRose.messages;
+    this.director.go(this.hero(i, Math.atan2(n.x, n.z), Math.max(0.1, Math.asin(n.y) - 0.12), i === UNWRITTEN ? 0.75 : 0.95, 0.01), 2.6, 1.5);
+    const data = loveLetter.chapters[i];
     if (data) this.text.add(this.text.page("top"), data.title, "title", null, 0.3);
     const page = this.text.page("bottom");
-    messages.forEach((m, k) => this.text.add(page, m, "message", (ch, j, out) => r.sourceFor(ch, (j * 0.618) % 1, out), 1 + k * 0.7));
+    (data ? data.narration : loveLetter.unwritten.narration).forEach((m, k) =>
+      this.text.add(page, m, "message small", (ch, j, out) => r.sourceFor(ch, (j * 0.618) % 1, out), 1 + k * 0.7),
+    );
+    this.send(i === 0 ? { kind: "air" } : { kind: "rose", i });
     this.score?.bell(78);
     this.emit();
   }
 
   returnToGarden() {
     if (this.secretFor >= 0) this.closeSecret();
-    if (this.focused < 0) {
-      // leave free exploration: back to the signature
-      this.goto(this.story.length - 1, this.story[this.story.length - 1].beats.length - 1);
-      return;
-    }
-    this.focused = -1;
-    this.text.close();
-    this.roses.forEach((r) => (r.fadeTarget = 1));
-    this.director.resetUser();
-    this.director.go(this.wide(0, 0.1, 1, 0.12), 2.6);
+    if (this.photo) return this.setPhoto(false);
+    this.explore();
+  }
+
+  /** revisit a set piece from free exploration */
+  visit(where: "shop" | "mirror" | "lake" | "heart" | "birth") {
+    const scene = { birth: 2, heart: 3, lake: 4, shop: 5, mirror: 6 }[where];
+    const beat = { birth: 2, heart: 1, lake: 2, shop: 4, mirror: 2 }[where];
+    this.goto(scene, beat);
+    this.started = true;
     this.emit();
   }
 
-  whisper(word: string) {
-    this.text.add(this.text.page("center"), word, "whisper", null, 0, 0.8);
-    setTimeout(() => !this.disposed && this.text.close("center"), 2200);
-    this.score?.bell(85, this.score.ctx.currentTime, 0.6);
+  setRealtime(on: boolean) {
+    this.realtime = on;
+    const u = this.bg.uniforms;
+    if (on) {
+      const mood = this.extras.setTime(tunisHour(Date.now(), loveLetter.timeZone));
+      u.uSkyTop.value.set(mood.top);
+      u.uSkyLow.value.set(mood.low);
+      this.sfx(mood.name === "morning" ? "sunrise" : mood.name === "night" ? "cricket" : "crystal");
+      this.whisper(mood.label);
+    } else this.extras?.setTime(null);
+    this.emit();
   }
 
-  showSignature() {
-    this.text.add(this.text.page("center"), loveLetter.signature, "script signature-pop", null, 0, 2.2);
-    setTimeout(() => !this.disposed && this.text.close("center"), 4200);
-    this.score?.bell(81);
+  /* ───────────────────────── photo mode ───────────────────────── */
+
+  setPhoto(on: boolean) {
+    this.photo = on;
+    this.textRoot.style.visibility = on ? "hidden" : "";
+    if (!on) this.director.resetUser();
+    this.emit();
+  }
+
+  angle(az: number, el: number) {
+    this.director.user.az = az;
+    this.director.user.el = el;
+  }
+
+  /** render the current view at high resolution and return a PNG */
+  capture(orientation: "portrait" | "landscape"): string {
+    const [w, h] = orientation === "portrait" ? [1440, 1920] : [1920, 1440];
+    const size = this.res.clone();
+    const dpr = this.renderer.getPixelRatio();
+    const k = this.tier === "low" ? 0.6 : 1;
+    this.renderer.setPixelRatio(1);
+    this.res.set(w * k, h * k);
+    this.renderer.setSize(w * k, h * k, false);
+    this.post.setSize(w * k, h * k);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.shared.uAspect.value = w / h;
+    this.shared.uPix.value = (h * k) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    this.director.update(0, 0, this.camera, this.time, w * k, h * k);
+    this.post.render(this.scene, this.camera, this.time, 1);
+    const url = this.canvas.toDataURL("image/png");
+    this.res.copy(size);
+    this.renderer.setPixelRatio(dpr);
+    this.resize();
+    return url;
+  }
+
+  /* ───────────────────────── personal letter ───────────────────────── */
+
+  plantLetter(text: string) {
+    const flower = { text: text.slice(0, 600), at: Date.now() };
+    this.progress.flowers = [...this.progress.flowers, flower].slice(-12);
+    saveProgress(this.progress);
+    this.extras.restoreFlowers(this.progress.flowers);
+    this.sfx("wave");
+  }
+
+  forget() {
+    clearProgress();
+    this.progress = loadProgress();
+    this.extras.restoreFlowers([]);
+    this.emit();
+  }
+
+  /* ───────────────────────── post-credits letter ───────────────────────── */
+
+  offerLetter() {
+    if (this.letterState !== "none") return;
+    this.text.close();
+    this.letter = new SecretLetter();
+    this.scene.add(this.letter.group);
+    this.letterState = "offered";
+    this.letterTime = 0;
+    this.letterHinted = false;
+    this.placeLetter();
+    this.roses.forEach((r) => (r.dimTarget = 0.84));
+    const p = this.text.page("top");
+    this.text.add(p, loveLetter.secretLetter.opening.join("\n"), "message", null, 0.8, 1.6);
+    this.butterfly.show();
+    this.home = {
+      kind: "point",
+      at: () => (this.letter ? this.letter.group.localToWorld(V(this.letter.opened ? 1.05 : 0.45, this.letter.opened ? -1.25 : 0.42, 0.25)) : V(0, 0, 0)),
+      scale: 0.16,
+      mood: "guide",
+    };
+    this.sfx("wing");
+    this.emit();
+  }
+
+  openLetter() {
+    if (!this.letter || !this.letter.open()) return;
+    this.letterState = "open";
+    this.letterTime = 0;
+    this.text.close();
+    this.sfx("paper");
+    this.remember("letter", "secret", loveLetter.secretLetter.lines.join("\n"));
+    this.emit();
+  }
+
+  closeLetter() {
+    if (!this.letter) return;
+    this.letter.dispose();
+    this.letter = null;
+    this.letterState = "none";
+    this.roses.forEach((r) => (r.dimTarget = 0));
+  }
+
+  private placeLetter() {
+    const L = this.letter;
+    if (!L) return;
+    const d = this.fit(1.45, 2.5);
+    // scale the whole stage down so the paper sits just in front of the lens
+    const k = 3 / d;
+    const stage = L.group.position;
+    stage.copy(this.camera.position).add(V(0, 0, -1).applyQuaternion(this.camera.quaternion).multiplyScalar(3));
+    stage.add(V(0, -0.12, 0).applyQuaternion(this.camera.quaternion));
+    L.group.quaternion.copy(this.camera.quaternion);
+    L.group.scale.multiplyScalar(k);
   }
 
   /* ───────────────────────── sound ───────────────────────── */
 
-  enableSound(on: boolean) {
+  enableSound(on: boolean, persist = true) {
     this.sound = on;
+    if (persist) {
+      this.progress.sound = on;
+      saveProgress(this.progress);
+    }
     try {
       if (on && !this.score) {
         const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         this.score = new Score(new Ctx());
-        if (loveLetter.optionalMusic) {
-          const a = new Audio(loveLetter.optionalMusic);
-          a.loop = true;
-          this.media.push(a);
-        }
       }
       const ctx = this.score?.ctx as AudioContext | undefined;
       if (on) {
         ctx?.resume();
-        this.score?.fade(loveLetter.optionalMusic ? 0.25 : 1, 1.5);
-        this.media.forEach((m) => m.play().catch(() => undefined));
-      } else {
-        this.score?.fade(0, 0.5);
-        this.media.forEach((m) => m.pause());
-      }
+        this.score?.fade(1, 1.5);
+      } else this.score?.fade(0, 0.5);
     } catch {
       this.sound = false;
     }
     this.emit();
   }
 
-  playVoice() {
-    if (!loveLetter.optionalVoiceRecording || !this.sound) return;
-    const a = new Audio(loveLetter.optionalVoiceRecording);
-    this.media.push(a);
-    a.play().catch(() => undefined);
+  sfx(kind: Sfx) {
+    if (this.score && this.sound) this.score.sfx(kind);
   }
 
   cue(kind: "bell" | "settle" | "rustle") {
-    if (this.film) this.filmCues.push({ t: this.filmClock + 0.1, kind });
     if (!this.score || !this.sound) return;
     if (kind === "bell") this.score.bell(86);
     else if (kind === "settle") this.score.settle();
     else this.score.rustle(undefined, 2.2);
   }
 
-  /* ───────────────────────── film ───────────────────────── */
-
-  private startFilmStep(i: number) {
-    const f = this.film![i];
-    this.filmIndex = i;
-    if (f.scene !== this.sceneIndex || i === 0) {
-      this.text.close();
-      this.sceneIndex = f.scene;
-      this.beatTime = 0;
-      this.story[f.scene].enter?.();
-    }
-    this.beatIndex = f.beat;
-    this.beatTime = 0;
-    this.story[f.scene].beats[f.beat].enter();
-  }
-
-  get filmDuration() {
-    return this.film ? this.film.reduce((a, f) => a + f.dur, 0) : 0;
-  }
-
-  async renderFilmAudio(): Promise<AudioBuffer> {
-    const film = this.film ?? buildFilm();
-    const total = film.reduce((a, f) => a + f.dur, 0);
-    const curve = (t: number) => {
-      let acc = 0;
-      for (const f of film) {
-        acc += f.dur;
-        if (t < acc) return this.story[f.scene].beats[f.beat].music;
-      }
-      return 0.3;
-    };
-    return Score.render(total, curve, this.filmCues);
+  whisper(word: string) {
+    this.text.add(this.text.page("center"), word, "whisper", null, 0, 0.8);
+    this.after(2.6, () => this.text.close("center"));
+    this.score?.bell(85, this.score.ctx.currentTime, 0.6);
   }
 
   /* ───────────────────────── frame ───────────────────────── */
@@ -673,141 +984,227 @@ export class Experience {
     const raw = this.lastFrame ? (now - this.lastFrame) / 1000 : 1 / 60;
     this.lastFrame = now;
     if (document.hidden) return;
+    if (raw < 0.5 && raw > 0) this.fps = this.fps ? this.fps * 0.95 + 0.05 / raw : 1 / raw;
     this.adapt(raw);
     this.step(Math.min(raw, 0.1));
   };
 
   private adapt(dt: number) {
-    this.frames.push(dt);
-    if (this.frames.length > 180) this.frames.shift();
-    if (this.film || dt > 0.5) return;
-    this.slowFor = dt > 1 / 36 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 0.5);
+    if (this.opts.film || dt > 0.5) return;
+    this.slowFor = dt > 1 / 33 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 0.5);
     if (this.slowFor > 3) {
       this.slowFor = 0;
       if (this.pixelScale > 0.66) {
         this.pixelScale -= 0.17;
         this.resize();
       } else if (this.lodBase > 0.56) this.lodBase -= 0.2;
-      else this.post.bloom = false;
+      else {
+        this.post.bloom = false;
+        this.renderer.shadowMap.enabled = false;
+      }
     }
   }
 
-  /** Deterministically advance the engine, drawing only the final frame (tests & film export). */
-  advance(seconds: number, fps = 30) {
+  /** Deterministically advance the engine, drawing only the final frame (tests & film). */
+  advance(seconds: number, fps = 20) {
     const n = Math.max(1, Math.round(seconds * fps));
     for (let i = 0; i < n; i++) this.step(1 / fps, i === n - 1);
     this.emit();
   }
 
   step(dt: number, render = true) {
-    const story = this.paused ? 0 : dt;
+    const story = this.paused || this.photo ? 0 : dt;
     this.time += dt;
     this.shared.uTime.value = this.time;
 
-    // story clock
-    if (this.film) {
-      this.filmClock += story;
-      this.beatTime += story;
-      this.beatData.tick?.(this.beatTime);
-      if (this.beatTime >= this.film[this.filmIndex].dur && this.filmIndex < this.film.length - 1) this.startFilmStep(this.filmIndex + 1);
-    } else if (this.secretFor < 0 && !this.free) {
+    if (this.secretFor < 0 && !this.free) {
       this.beatTime += story;
       const b = this.beatData;
-      b.tick?.(this.beatTime);
+      b.tick?.(this.beatTime, story);
       const last = this.sceneIndex === this.story.length - 1 && this.beatIndex === this.sceneData.beats.length - 1;
-      if (!last && !b.gate && (b.flow || this.auto) && this.beatTime >= b.auto) this.next();
-      // the last surprise: a light for every day
-      if (last && this.beatTime > 9 && this.days.target === 0) {
-        this.days.target = 1;
-        this.cue("settle");
+      if (!last && (this.auto ? true : b.flow) && this.beatTime >= b.auto) {
+        b.skip?.();
+        this.next();
+      } else if (last) {
+        if (this.beatTime > 3 && !this.progress.completed) {
+          this.progress.completed = true;
+          saveProgress(this.progress);
+        }
+        if (this.letterState === "none" && this.beatTime > loveLetter.secretLetter.delay) this.offerLetter();
+      }
+    }
+    for (let i = this.extraTimers.length - 1; i >= 0; i--) {
+      const t = this.extraTimers[i];
+      if ((t.t -= story) <= 0) {
+        this.extraTimers.splice(i, 1);
+        t.fn();
       }
     }
 
-    this.bouquet = this.bouquetTarget > this.bouquet ? Math.min(this.bouquetTarget, this.bouquet + story * (this.reduced ? 0.6 : 0.13)) : this.bouquetTarget;
+    if (this.portalState) {
+      const p = this.portalState;
+      p.t += story;
+      this.post.veil = Math.pow(Math.sin(Math.min(1, p.t / p.dur) * Math.PI), 1.5) * 0.93;
+      if (p.mid && p.t >= p.dur / 2) {
+        const mid = p.mid;
+        p.mid = null;
+        mid();
+      }
+      if (p.t >= p.dur && this.portalState === p) this.portalState = null;
+    }
+
+    this.bouquet = this.bouquetTarget > this.bouquet ? Math.min(this.bouquetTarget, this.bouquet + story * (this.reduced ? 0.6 : 0.16)) : this.bouquetTarget;
     this.budForward += THREE.MathUtils.clamp(this.budForwardTarget - this.budForward, -story * 0.45, story * 0.3);
     this.layout();
 
-    // secret pulse in the heart of the flower
     const secret = this.secretRose();
-    this.roses.forEach((r, i) => {
-      r.pulse = i === secret && this.secretFor < 0 ? Math.pow(Math.max(0, Math.sin(this.time * 2.1)), 3) : 0;
-    });
+    this.roses.forEach((r, i) => (r.pulse = i === secret && this.secretFor < 0 ? Math.pow(Math.max(0, Math.sin(this.time * 2.1)), 3) : 0));
 
     const d = this.director.update(dt, story, this.camera, this.time, this.res.x, this.res.y);
-    this.shared.uFocus.value = d + this.focusExtra;
+    this.shared.uFocus.value = d;
     this.shared.uPointerStr.value *= Math.exp(-dt * 2.2);
     (this.shared.uWave.value as THREE.Vector3).z += dt;
 
-    // level of detail: the flower we are reading is written most finely
     const chapter = this.free ? this.focused : this.sceneData.chapter;
-    if (chapter >= 0 && !this.free) {
-      const together = loveLetter.chapters[chapter]?.id === "still-to-live" && this.beatIndex > 1;
-      this.roses.forEach((r, i) => (r.dimTarget = i === chapter ? (this.secretFor === i ? 0.38 : 0) : together ? 0.3 : 0.86));
+    const indoors = this.world === "shop" || this.world === "mirror";
+    if (!this.free && this.secretFor < 0) {
+      const solo = this.solo || this.world !== "garden" || this.letter;
+      this.roses.forEach((r, i) => {
+        // once the lights appear the whole garden is lit again
+        if (chapter >= 0 && !this.days.target) {
+          r.dimTarget = i === chapter ? 0 : 0.86;
+          r.fadeTarget = solo && i !== chapter ? 0 : 1;
+        } else {
+          r.dimTarget = this.letter ? 0.84 : 0;
+          r.fadeTarget = 1;
+        }
+      });
     }
     this.roses.forEach((r, i) => {
       const base = chapter < 0 || i === chapter ? 1 : 0.34;
       const together = this.tier === "high" ? 0.82 : this.tier === "medium" ? 0.6 : 0.42;
-      r.lod = (chapter < 0 && i < 6 && this.bouquet > 0.5 ? together : base) * this.lodBase;
+      r.lod = (chapter < 0 && this.bouquet > 0.5 ? together : base) * this.lodBase;
       r.update(story);
-      const far = r.head.position.distanceTo(this.camera.position) > d + 14;
-      if (far) r.head.visible = r.stem.group.visible = false;
+      const far = r.head.position.distanceTo(this.camera.position) > d + 16;
+      if (indoors || far) r.head.visible = r.stem.group.visible = false;
+      else if (r.fade < 0.02) r.stem.group.visible = false;
     });
 
     this.nameCloud.update(story);
-    this.dateCloud.update(story);
-    this.shells.forEach((s) => s?.update(story));
     this.days.update(story);
+    this.days.points.visible = !indoors && this.days.show > 0.001;
     const rib = this.ribbon.uniforms;
-    if (this.bouquet > 0.72) rib.uGrow.value = Math.min(1, rib.uGrow.value + story * 0.2);
+    if (this.bouquet > 0.72) rib.uGrow.value = Math.min(1, rib.uGrow.value + story * 0.25);
     else rib.uGrow.value = 0;
-    if (this.focused < 0) rib.uFade.value = 1;
-    this.ribbon.mesh.visible = rib.uGrow.value > 0;
+    if (this.focused < 0) rib.uFade.value = this.letter ? 0.2 : 1;
+    this.ribbon.mesh.visible = rib.uGrow.value > 0 && !indoors && this.world === "garden";
     const thread = this.thread.uniforms;
-    const threadGoal = chapter >= 1 && this.bouquet < 0.05 ? chapter / 5 : 0;
+    const threadGoal = chapter >= 1 && chapter < ROSES && this.bouquet < 0.05 && this.world === "garden" ? chapter / (ROSES - 1) : 0;
     thread.uGrow.value += THREE.MathUtils.clamp(threadGoal - thread.uGrow.value, -story * 0.5, story * 0.12);
-    this.thread.mesh.visible = thread.uGrow.value > 0.001;
+    this.thread.mesh.visible = thread.uGrow.value > 0.001 && this.world === "garden";
 
     const seedMat = this.seed.material;
     seedMat.opacity += (this.seedTarget - seedMat.opacity) * (1 - Math.exp(-dt * 1.5));
     this.seed.position.copy(this.roses[0].stem.p3);
     this.seed.scale.setScalar(0.9 + Math.sin(this.time * 2.4) * 0.12);
 
+    const dm = this.dateMark.material as THREE.MeshBasicMaterial;
+    dm.opacity += (this.dateTarget - dm.opacity) * (1 - Math.exp(-story * 1.2));
+    this.dateMark.visible = dm.opacity > 0.01 && this.roses[0].head.visible;
+    this.roses[0].head.updateWorldMatrix(true, false);
+    this.dateMark.position.set(0, 0.82, 0).applyMatrix4(this.roses[0].head.matrixWorld);
+    this.dateMark.quaternion.copy(this.camera.quaternion);
+
     this.warmth += (this.warmthTarget - this.warmth) * (1 - Math.exp(-story));
-    this.bg.uniforms.uWarmth.value = this.warmth;
+    const u = this.bg.uniforms;
+    u.uWarmth.value = this.warmth;
+    u.uSkyMix.value += ((this.realtime ? 1 : 0) - u.uSkyMix.value) * (1 - Math.exp(-dt * 1.5));
     this.gold.uniforms.uBoost.value = this.warmth * 0.7;
     this.petals.center.copy(this.director.pose.target);
-    this.petals.mesh.visible = this.petalsShown && this.sceneIndex > 0;
+    this.petals.mesh.visible = this.sceneIndex > 0 && this.world === "garden" && !this.letter;
     this.petals.update(this.time * (this.reduced ? 0.25 : 1));
+    this.gold.points.visible = this.bokeh.points.visible = this.far.visible = !indoors;
     this.gold.points.position.x = this.bouquet > 0.5 ? 0 : this.director.pose.target.x * 0.5;
+
+    this.lake?.update(story, this.time);
+    this.shop?.update(story, this.time);
+    this.mirror?.update(story, this.time, this.camera);
+    this.heart?.update(story, this.time);
+    this.extras.update(story, this.time, this.camera, this);
+    this.drive(story);
+    this.butterfly.update(dt * (this.paused ? 0 : 1), this.camera, this.reduced);
+    if (this.birth) this.birth.update(Math.min(1, this.birthProgress), this.time, this.butterfly);
+
+    if (this.letter) {
+      this.letterTime += story;
+      this.letter.update(story, this.time);
+      this.placeLetter();
+      if (this.letterState === "open") {
+        if (this.letterTime > 4.8 && !this.letterHinted) {
+          this.letterHinted = true;
+          this.text.add(this.text.page("top"), loveLetter.secretLetter.hint, "message", null, 0, 2);
+        }
+        if (this.letterTime > 14 && this.text.current("top")) this.text.close("top");
+      } else if (this.auto && this.letterTime > 5) this.openLetter();
+    }
 
     this.text.update(dt * (this.paused ? 0 : 1));
     this.updateCounter();
     this.updateHold();
-    if (this.sound && this.score && !this.film) {
+    if (this.sound && this.score) {
       this.score.intensity = this.free ? 0.5 : this.beatData.music;
       this.score.tick();
+      if ((this.world === "lake" || (this.realtime && this.extras.night)) && Math.random() < dt * 0.35) this.sfx("cricket");
     }
     if (!render) return;
+    // shallow focus on the crystal name (medium and high quality)
+    const gem = this.mirror && this.mirror.assemble > 0.5 && this.tier !== "low" ? this.mirror : null;
+    this.post.dof = gem ? (gem.assemble - 0.5) * 2 : 0;
+    if (gem) this.post.focus = this.camera.position.distanceTo(gem.perch);
     this.renderer.info.reset();
     this.post.render(this.scene, this.camera, this.time, this.director.dim);
   }
+
+  birthProgress = 0;
+  /** the current moment wants only its own flower */
+  solo = false;
 
   private updateCounter() {
     const el = this.textRoot.querySelector<HTMLElement>(".counter-value");
     if (!el) return;
     const L = loveLetter;
     const start = zonedInstant(L.startDate, L.startTime, L.timeZone);
-    if (start === null) {
-      el.parentElement!.style.display = "none";
-      return;
-    }
+    if (start === null) return;
     const e = elapsedSince(start, Date.now());
     const p = (n: number) => String(n).padStart(2, "0");
     const unit = (n: string | number, l: string) => `<span><b>${n}</b><i>${l}</i></span>`;
-    const html = e.future
-      ? `<i>mazel ${e.days} nhar</i>`
-      : unit(e.days, "nhar") + unit(p(e.hours), "sa3a") + unit(p(e.minutes), "d9i9a") + unit(p(e.seconds), "theniya");
+    const l = L.counter.labels;
+    const html = e.future ? `<i>mazel ${e.days} ${l.days}</i>` : unit(e.days, l.days) + unit(p(e.hours), l.hours) + unit(p(e.minutes), l.minutes) + unit(p(e.seconds), l.seconds);
     if (html !== this.counterText || !el.firstChild) el.innerHTML = this.counterText = html;
+  }
+
+  /** a light per completed day, plus today's */
+  pickDay(index: number) {
+    if (index < 0 || index >= this.days.count) return;
+    this.days.pick(index);
+    const L = loveLetter;
+    const real = Object.entries(quotes as Record<string, { text: string; date?: string }>).filter(([, q]) => q.date && dayNumberOf(L.startDate, q.date) === index + 1);
+    const page = this.text.page("bottom");
+    this.text.add(page, `${L.counter.dayLabel} ${index + 1} · ${storyDayLabel(L.startDate, index + 1)}`, "date", null, 0, 1);
+    if (real.length)
+      real.forEach(([id, q], k) => {
+        this.text.add(page, q.text, "quote small-quote", null, 0.4 + k * 0.5, 1.4);
+        this.remember(`quote:${id}`, "quote", q.text, q.date);
+      });
+    else this.text.add(page, L.counter.plainDay[index % L.counter.plainDay.length], "hint", null, 0.4, 1.2);
+    this.score?.bell(83);
+    this.emit();
+  }
+
+  /** actions offered as accessible buttons under the scene */
+  act(id: string) {
+    this.beatData.act?.(id);
+    this.emit();
   }
 
   /* ───────────────────────── interaction ───────────────────────── */
@@ -817,13 +1214,19 @@ export class Experience {
     return new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2);
   }
 
-  private pickRose(x: number, y: number): number {
+  private ray(x: number, y: number) {
     const ray = new THREE.Raycaster();
+    this.camera.updateMatrixWorld();
     ray.setFromCamera(this.ndc(x, y), this.camera);
+    return ray;
+  }
+
+  private pickRose(x: number, y: number): number {
+    const ray = this.ray(x, y);
     let best = -1,
       dist = Infinity;
     this.roses.forEach((r, i) => {
-      if (!r.head.visible || r.assemble < 0.3 || r.fade < 0.5) return;
+      if (!r.head.visible || (i !== UNWRITTEN && r.assemble < 0.3) || r.fade < 0.5) return;
       const s = new THREE.Sphere(r.head.position, 1.05 * r.head.scale.x);
       if (ray.ray.intersectsSphere(s)) {
         const d = ray.ray.distanceSqToPoint(r.head.position);
@@ -836,212 +1239,219 @@ export class Experience {
     return best;
   }
 
-  private screenOf(p: THREE.Vector3) {
+  screenOf(p: THREE.Vector3) {
     const v = p.clone().project(this.camera);
     const r = this.canvas.getBoundingClientRect();
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   }
 
-  private tap(x: number, y: number) {
+  tap(x: number, y: number) {
+    if (this.photo) return;
     const n = this.ndc(x, y);
+    const ray = this.ray(x, y);
     (this.shared.uWave.value as THREE.Vector3).set(n.x, n.y, 0);
-    // drifting petals hide small words
-    if (this.petals.mesh.visible) {
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(n, this.camera);
-      const hit = ray.intersectObject(this.petals.mesh)[0];
-      if (hit && hit.instanceId !== undefined) return this.whisper(loveLetter.petalWords[hit.instanceId % loveLetter.petalWords.length] ?? "");
-    }
-    if (this.free && this.focused < 0 && this.days.show > 0.5) {
-      let best = -1,
-        bd = 16 * 16;
-      const limit = this.pickRose(x, y);
-      if (limit < 0)
-        this.days.positions.forEach((p, i) => {
-          const s = this.screenOf(p);
-          const d = (s.x - x) ** 2 + (s.y - y) ** 2;
-          if (d < bd) {
-            bd = d;
-            best = i;
-          }
-        });
-      if (best >= 0) {
-        this.days.pick(best);
-        const page = this.text.page("bottom");
-        this.text.add(page, `${loveLetter.daysOfLight.tapLabel} ${best + 1} · ${storyDayLabel(loveLetter.startDate, best + 1)}`, "message", null, 0, 1);
-        this.score?.bell(74 + (best % 12));
-        return;
-      }
-    }
-    const i = this.pickRose(x, y);
-    if (this.bouquet > 0.9) {
-      const k = this.screenOf(TIE);
-      if (Math.hypot(k.x - x, k.y - y) < 60) return this.showSignature();
-    }
-    if (i === 6) {
-      this.roses[6].warmTarget = this.roses[6].warmTarget > 0.5 ? 0.9 : 1.1;
-      this.score?.bell(90);
+    if (this.letter) {
+      if (this.letter.pick(ray)) this.openLetter();
       return;
     }
-    if (i >= 0) {
-      if (this.free) return this.focused === i ? undefined : this.focusRose(i);
-      const current = this.sceneData.chapter;
-      if (current >= 0 && i !== current && this.visited.has(i)) return this.goChapter(i);
+    if (this.extras.tap(ray, this)) return;
+    if (this.beatData.tap?.(ray) && !this.free) return this.emit();
+
+    const flower = this.roses.findIndex((r, i) => i < ROSES && r.pickDew(ray) >= 0);
+    if (flower >= 0) {
+      const w = loveLetter.dewWords[(flower + Math.floor(this.time)) % loveLetter.dewWords.length];
+      this.sfx("drop");
+      return this.whisper(w);
     }
-    // during the opening, an impatient tap moves the letter along
-    if (this.sceneIndex === 0 && this.beatData.flow && this.beatTime > 2.5) return this.next();
-    // a tap on the night simply turns the page
-    if (!this.free && this.started && this.secretFor < 0 && this.beatTime > this.beatData.ready && !this.beatData.gate && !this.beatData.flow) {
-      const last = this.sceneIndex === this.story.length - 1;
-      if (!last && i < 0) this.next();
+    if (this.petals.mesh.visible) {
+      const hit = ray.intersectObject(this.petals.mesh)[0];
+      if (hit && hit.instanceId !== undefined) return this.whisper(loveLetter.petalWords[hit.instanceId % loveLetter.petalWords.length]);
+    }
+    if (this.free && this.focused < 0 && this.pickRose(x, y) >= 0) return this.focusRose(this.pickRose(x, y));
+    if (this.days.show > 0.5 && this.focused < 0) {
+      let best = -1,
+        bd = 22 * 22;
+      this.days.positions.forEach((p, i) => {
+        const s = this.screenOf(p);
+        const d = (s.x - x) ** 2 + (s.y - y) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      });
+      if (best >= 0) this.pickDay(best);
     }
   }
 
+  private bind() {
+    const el = this.canvas;
+    const move = (e: PointerEvent) => {
+      const n = this.ndc(e.clientX, e.clientY);
+      (this.shared.uPointer.value as THREE.Vector2).copy(n);
+      this.shared.uPointerStr.value = 1;
+      const jump = Math.hypot(e.clientX - this.finger.x, e.clientY - this.finger.y);
+      if (jump > 6) this.finger.still = 0;
+      // quick swipes scare it less than slow gestures attract it
+      if (jump < 60) this.finger.moved = this.time;
+      this.finger.x = e.clientX;
+      this.finger.y = e.clientY;
+    };
+    el.onpointerdown = (e) => {
+      el.setPointerCapture?.(e.pointerId);
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.finger = { x: e.clientX, y: e.clientY, moved: this.time, still: 0, down: true };
+      move(e);
+      if (this.pointers.size === 1) {
+        const rose = this.pickRose(e.clientX, e.clientY);
+        this.press = { x: e.clientX, y: e.clientY, t: this.time, moved: 0, rose: rose >= 0 && rose === this.secretRose() && (this.world === "garden" || this.world === "lake") ? rose : -1, fired: false, id: e.pointerId };
+      } else this.press = null;
+    };
+    el.onpointermove = (e) => {
+      move(e);
+      const prev = this.pointers.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x,
+        dy = e.clientY - prev.y;
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+      if (this.pointers.size === 2) {
+        const [a, b] = [...this.pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (this.pinch) this.director.user.zoom = THREE.MathUtils.clamp(this.director.user.zoom * (this.pinch / dist), 0.55, 1.5);
+        this.pinch = dist;
+        return;
+      }
+      if (this.press) this.press.moved += Math.abs(dx) + Math.abs(dy);
+      if (this.press && this.press.moved > 12) {
+        if (this.mirror && this.mirror.assemble > 0.5) this.mirror.rotation = THREE.MathUtils.clamp(this.mirror.rotation + dx * 0.008, -1.4, 1.4);
+        else {
+          const range = this.photo ? 2 : 0.75;
+          this.director.user.az = THREE.MathUtils.clamp(this.director.user.az - dx * 0.0045, -range, range);
+          this.director.user.el = THREE.MathUtils.clamp(this.director.user.el + dy * 0.0035, -0.35, this.photo ? 0.8 : 0.5);
+        }
+      }
+    };
+    const up = (e: PointerEvent) => {
+      this.pointers.delete(e.pointerId);
+      this.pinch = 0;
+      this.finger.down = this.pointers.size > 0;
+      const p = this.press;
+      if (p && p.id === e.pointerId) {
+        this.press = null;
+        if (!p.fired && p.moved < 12 && this.time - p.t < 0.55 && e.type === "pointerup") this.tap(e.clientX, e.clientY);
+      }
+    };
+    el.onpointerup = up;
+    el.onpointercancel = up;
+    el.onwheel = (e) => {
+      this.director.user.zoom = THREE.MathUtils.clamp(this.director.user.zoom * Math.exp(e.deltaY * 0.001), 0.55, 1.5);
+    };
+    el.oncontextmenu = (e) => e.preventDefault();
+    document.addEventListener("visibilitychange", this.onVisibility);
+  }
+
+  private onVisibility = () => {
+    this.lastFrame = 0;
+    const ctx = this.score?.ctx as AudioContext | undefined;
+    if (!ctx) return;
+    if (document.hidden) void ctx.suspend();
+    else if (this.sound) void ctx.resume();
+  };
+
   private updateHold() {
     const p = this.press;
-    if (!p || p.fired || p.moved > 14 || p.rose < 0 || p.rose !== this.secretRose() || this.secretFor >= 0) {
+    if (!p || p.rose < 0 || p.fired || p.moved > 12 || this.secretFor >= 0) {
       this.ring.style.opacity = "0";
       return;
     }
-    const k = Math.min(1, (performance.now() - p.t) / 1100);
-    const r = this.ring.parentElement!.getBoundingClientRect();
-    this.ring.style.opacity = k > 0.12 ? "1" : "0";
-    this.ring.style.transform = `translate(${p.x - r.left - 40}px, ${p.y - r.top - 40}px)`;
-    this.ring.style.background = `conic-gradient(#e9bf83 ${k * 360}deg, rgba(233,191,131,.14) 0)`;
+    const k = THREE.MathUtils.clamp((this.time - p.t - 0.18) / 0.72, 0, 1);
+    const r = this.canvas.getBoundingClientRect();
+    this.ring.style.opacity = k > 0 ? "1" : "0";
+    this.ring.style.transform = `translate(${p.x - r.left - 40}px, ${p.y - r.top - 40}px) scale(${1 + k * 0.15})`;
+    this.ring.style.background = `conic-gradient(var(--gold) ${k * 360}deg, rgba(233,191,131,0.15) 0)`;
     if (k >= 1) {
       p.fired = true;
       this.openSecret();
     }
   }
 
-  private onDown = (e: PointerEvent) => {
-    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      this.pinch = Math.hypot(a.x - b.x, a.y - b.y);
-      this.press = null;
-      return;
-    }
-    this.press = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0, rose: this.pickRose(e.clientX, e.clientY), fired: false, id: e.pointerId };
-    this.canvas.setPointerCapture?.(e.pointerId);
-    this.onMove(e);
-  };
+  /* ───────────────────────── layout & state ───────────────────────── */
 
-  private zoom(f: number) {
-    this.director.user.zoom = THREE.MathUtils.clamp(this.director.user.zoom * f, 0.34, 1.45);
+  private layout() {
+    const up = V(0, 1, 0);
+    const q1 = new THREE.Quaternion(),
+      spin = new THREE.Quaternion();
+    this.roses.forEach((r, i) => {
+      const bud = i === UNWRITTEN;
+      let k = THREE.MathUtils.clamp(this.bouquet * 1.42 - i * 0.055, 0, 1);
+      k = k * k * (3 - 2 * k);
+      if (bud) k = 1;
+      const g = GARDEN[i],
+        b = BOUQUET[i];
+      r.head.position.lerpVectors(g, b, k);
+      r.head.position.y += Math.sin(Math.PI * k) * 1.1;
+      r.head.position.y += Math.sin(this.time * 0.55 + i * 1.7) * 0.035 * (this.reduced ? 0 : 1);
+      r.head.position.x += Math.sin(this.time * 0.37 + i) * 0.02 * (this.reduced ? 0 : 1);
+      let scale = THREE.MathUtils.lerp(1, BQ_SCALE[i], k);
+      if (bud) {
+        const f = this.budForward * this.budForward * (3 - 2 * this.budForward);
+        r.head.position.lerp(BUD_STAGE, f);
+        scale = THREE.MathUtils.lerp(scale, 0.9, f);
+        r.head.scale.set(scale * 0.86, scale * 1.25, scale * 0.86);
+      } else r.head.scale.setScalar(scale);
+      const nG = V(0, 0.74, 0.67);
+      const nB = b.clone().sub(V(0, -2.2, -1.8)).normalize().multiplyScalar(0.55).add(V(0, 0.18, 0.75)).normalize();
+      const n = nG.lerp(nB, k).normalize();
+      q1.setFromUnitVectors(up, n);
+      spin.setFromAxisAngle(up, i * 1.3);
+      r.head.quaternion.copy(q1).multiply(spin);
+
+      const s = r.stem;
+      s.p0.set(0, -0.13 * scale, 0).applyQuaternion(r.head.quaternion).add(r.head.position);
+      s.p3.set(g.x + Math.sin(i * 2.3) * 0.5, -5.6, g.z - 0.6).lerp(V((i % 4) * 0.2 - 0.3, -4.9, 0.1), k);
+      s.p1.copy(s.p0).add(V(0, -1.3, -0.45));
+      s.p2.lerpVectors(V(g.x + Math.sin(i * 3.1) * 0.6, -3.4, g.z - 0.3), V((i - 3.5) * 0.05, TIE.y + 0.15, TIE.z - 0.1), k);
+    });
   }
 
-  private onMove = (e: PointerEvent) => {
-    const n = this.ndc(e.clientX, e.clientY);
-    (this.shared.uPointer.value as THREE.Vector2).copy(n);
-    this.shared.uPointerStr.value = 1;
-    const prev = this.pointers.get(e.pointerId);
-    if (!prev) return;
-    const dx = e.clientX - prev.x,
-      dy = e.clientY - prev.y;
-    prev.x = e.clientX;
-    prev.y = e.clientY;
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (this.pinch > 0 && d > 0) this.zoom(this.pinch / d);
-      this.pinch = d;
-      return;
-    }
-    if (this.press) this.press.moved += Math.hypot(dx, dy);
-    if (Math.hypot(dx, dy) > 2 && this.sceneIndex > 0) this.trail.add(n.x, n.y, this.time);
-    // drag to orbit: wide freedom around the bouquet, gentle inside a chapter
-    const wide = this.free || this.sceneData.id === "bouquet";
-    const u = this.director.user;
-    const lim = wide ? (this.focused >= 0 ? 1.4 : 0.9) : 0.55;
-    u.az = THREE.MathUtils.clamp(u.az - dx * 0.0055, -lim, lim);
-    u.el = THREE.MathUtils.clamp(u.el + dy * 0.0035, -0.35, 0.6);
-  };
-
-  private onUp = (e: PointerEvent) => {
-    this.pointers.delete(e.pointerId);
-    const p = this.press;
-    if (p && p.id === e.pointerId) {
-      if (!p.fired && p.moved < 10 && performance.now() - p.t < 450 && e.type === "pointerup") this.tap(e.clientX, e.clientY);
-      this.press = null;
-    }
-  };
-
-  private onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    this.zoom(Math.exp(e.deltaY * 0.0012));
-  };
-
-  private onVisibility = () => {
-    const ctx = this.score?.ctx as AudioContext | undefined;
-    if (document.hidden) {
-      ctx?.suspend();
-      this.media.forEach((m) => m.pause());
-    } else {
-      this.lastFrame = 0;
-      if (this.sound) {
-        ctx?.resume();
-        if (loveLetter.optionalMusic) this.media[0]?.play().catch(() => undefined);
-      }
-    }
-  };
-
-  private bind() {
-    const c = this.canvas;
-    c.addEventListener("pointerdown", this.onDown);
-    c.addEventListener("pointermove", this.onMove);
-    c.addEventListener("pointerup", this.onUp);
-    c.addEventListener("pointercancel", this.onUp);
-    c.addEventListener("wheel", this.onWheel, { passive: false });
-    document.addEventListener("visibilitychange", this.onVisibility);
-  }
-
-  resize() {
-    const host = this.canvas.parentElement!;
-    const w = Math.max(1, host.clientWidth),
-      h = Math.max(1, host.clientHeight);
-    const cap = this.film ? 2 : this.tier === "high" ? 2 : this.tier === "medium" ? 1.6 : 1.25;
-    let dpr = Math.min(window.devicePixelRatio || 1, cap) * this.pixelScale;
-    // never more than ~4 MP
-    dpr = Math.min(dpr, Math.sqrt(4_200_000 / (w * h)));
+  private resize() {
+    const parent = this.canvas.parentElement!;
+    const w = Math.max(1, parent.clientWidth),
+      h = Math.max(1, parent.clientHeight);
+    const cap = this.tier === "low" ? 1.25 : this.tier === "medium" ? 1.6 : 2;
+    const budget = this.tier === "high" ? 3.6e6 : this.tier === "medium" ? 1.7e6 : 9e5;
+    let dpr = Math.min(window.devicePixelRatio || 1, cap);
+    dpr = Math.min(dpr, Math.sqrt(budget / (w * h))) * this.pixelScale;
     this.res.set(w, h);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
-    const bw = Math.floor(w * dpr),
-      bh = Math.floor(h * dpr);
-    this.post.setSize(bw, bh);
+    this.post.setSize(Math.floor(w * dpr), Math.floor(h * dpr));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.shared.uAspect.value = w / h;
-    this.shared.uPix.value = bh / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     this.shared.uDpr.value = dpr;
-    this.text?.relayout();
+    this.shared.uPix.value = (h * dpr) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    this.text.relayout();
   }
-
-  /* ───────────────────────── UI bridge ───────────────────────── */
 
   subscribe(fn: (s: UIState) => void) {
     this.listeners.add(fn);
-    this.lastState = "";
-    this.emit();
+    fn(this.state());
     return () => void this.listeners.delete(fn);
   }
 
   state(): UIState {
-    const s = this.sceneData,
-      b = this.beatData;
-    const last = this.sceneIndex === this.story.length - 1 && this.beatIndex === s.beats.length - 1;
-    const ready = this.beatTime >= b.ready;
-    let cta: string | null = null;
-    if (!this.free && this.secretFor < 0 && ready && !last && !b.flow) cta = b.cta ?? "Kammel";
-    if (this.auto && !b.gate) cta = null;
-    const secret = this.secretFor >= 0 ? "open" : this.secretRose() >= 0 ? "available" : "none";
+    const s = this.sceneData;
+    const b = this.beatData;
+    let secret: UIState["secret"] = "none";
+    if (this.secretFor >= 0) secret = "open";
+    else if (this.secretRose() >= 0 && !this.letter) secret = "available";
     return {
       scene: this.sceneIndex,
       beat: this.beatIndex,
       chapter: s.chapter,
-      cta,
-      canBack: this.sceneIndex > 0 || this.free,
+      cta: this.free || secret === "open" || !b.cta || this.beatTime < b.ready || (this.auto && this.sceneIndex > 0) ? null : b.cta,
+      canBack: this.started && this.sceneIndex > 0,
       sound: this.sound,
       auto: this.auto,
       paused: this.paused,
@@ -1050,59 +1460,44 @@ export class Experience {
       focused: this.focused,
       visited: [...this.visited].reduce((a, i) => a | (1 << i), 0),
       reduced: this.reduced,
-      atEnd: last && this.beatTime > 4,
+      atEnd: !this.free && this.sceneIndex === this.story.length - 1 && this.beatIndex === s.beats.length - 1 && this.beatTime > 4,
       started: this.started,
+      chips: this.free || secret === "open" ? [] : this.chips,
+      hint: this.hint,
+      world: this.world,
+      letter: this.letterState,
+      photo: this.photo,
+      realtime: this.realtime,
+      completed: this.progress.completed,
     };
   }
 
-  private emit() {
-    if (!this.story.length) return;
+  emit() {
     const s = this.state();
     const key = JSON.stringify(s);
     if (key === this.lastState) return;
     this.lastState = key;
-    this.listeners.forEach((l) => l(s));
+    this.listeners.forEach((f) => f(s));
   }
 
-  /** the UI polls this a few times per second for time-based changes */
+  /** called a few times a second to reveal buttons when a beat becomes ready */
   refresh() {
     this.emit();
-  }
-
-  metrics() {
-    const f = this.frames.slice(-120);
-    const avg = f.length ? f.reduce((a, b) => a + b, 0) / f.length : 0;
-    return {
-      tier: this.tier,
-      fps: avg ? 1 / avg : 0,
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
-      geometries: this.renderer.info.memory.geometries,
-      textures: this.renderer.info.memory.textures,
-      programs: this.renderer.info.programs?.length ?? 0,
-      activeGlyphs: this.roses.reduce((a, r) => a + r.activeGlyphs, 0),
-      totalRoseGlyphs: this.roses.reduce((a, r) => a + r.glyphCount, 0),
-      pixelRatio: this.renderer.getPixelRatio(),
-    };
   }
 
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.observer.disconnect();
-    const c = this.canvas;
-    c.removeEventListener("pointerdown", this.onDown);
-    c.removeEventListener("pointermove", this.onMove);
-    c.removeEventListener("pointerup", this.onUp);
-    c.removeEventListener("pointercancel", this.onUp);
-    c.removeEventListener("wheel", this.onWheel);
     document.removeEventListener("visibilitychange", this.onVisibility);
-    this.text.clear();
-    this.ring.remove();
+    this.closeLetter();
+    this.endBirth();
+    this.setWorld("garden");
     this.roses.forEach((r) => r.dispose());
     this.post.dispose();
-    this.media.forEach((m) => m.pause());
-    (this.score?.ctx as AudioContext | undefined)?.close();
     this.renderer.dispose();
+    this.ring.remove();
+    void (this.score?.ctx as AudioContext | undefined)?.close?.();
+    this.listeners.clear();
   }
 }

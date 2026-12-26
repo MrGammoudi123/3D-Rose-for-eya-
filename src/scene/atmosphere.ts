@@ -6,7 +6,7 @@ import { staticGlyphMesh, type StaticGlyph } from "../garden/stem";
 import type { Uniforms } from "../garden/rose";
 
 export function background(shared: Uniforms) {
-  const uniforms = { ...shared, uWarmth: { value: 0 }, uGlow: { value: new THREE.Vector2(0, 0.1) }, uGlowPower: { value: 0.4 } };
+  const uniforms = { ...shared, uWarmth: { value: 0 }, uGlow: { value: new THREE.Vector2(0, 0.1) }, uGlowPower: { value: 0.4 }, uSkyMix: { value: 0 }, uSkyTop: { value: new THREE.Color("#050611") }, uSkyLow: { value: new THREE.Color("#050611") } };
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
     new THREE.ShaderMaterial({
@@ -15,7 +15,8 @@ export function background(shared: Uniforms) {
       depthTest: false,
       vertexShader: `varying vec2 vUv; void main(){ vUv = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: `
-        uniform float uTime, uAspect, uWarmth, uGlowPower;
+        uniform float uTime, uAspect, uWarmth, uGlowPower, uSkyMix;
+        uniform vec3 uSkyTop, uSkyLow;
         uniform vec2 uGlow;
         varying vec2 vUv;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
@@ -28,6 +29,7 @@ export function background(shared: Uniforms) {
           col += vec3(0.090,0.026,0.092) * smoothstep(0.42,0.95,n) * 0.55;
           vec2 g = (vUv - uGlow) * vec2(uAspect, 1.0);
           float glow = exp(-dot(g,g) * 2.1 / max(uAspect, 0.55));
+          col = mix(col, mix(uSkyLow, uSkyTop, smoothstep(-1.0, 1.0, p.y)) * (0.92 + 0.16 * n), uSkyMix);
           col += mix(vec3(0.125,0.030,0.095), vec3(0.170,0.068,0.060), uWarmth) * glow * uGlowPower;
           gl_FragColor = vec4(col, 1.0);
         }`,
@@ -230,7 +232,8 @@ export function ribbon(shared: Uniforms, atlas: GlyphAtlas, words: string[], tie
         const up = new THREE.Vector3().crossVectors(n, t).normalize();
         if (up.y < 0) up.negate();
         a.addScaledVector(up, (row - (p.rows - 1) / 2) * (p.width / p.rows) * 1.15);
-        if (ch !== " ") glyphs.push({ p: a, t, n, cell: atlas.index(ch), size: row === 1 ? 1.1 : 0.8, tone: row === 1 ? 0.9 : 0.25, delay: p.start + s * p.dur });
+        a.addScaledVector(n, 0.035);
+        if (ch !== " " && row === 1) glyphs.push({ p: a, t, n, cell: atlas.index(ch), size: row === 1 ? 1.15 : 0.8, tone: row === 1 ? 0.9 : 0.25, delay: p.start + s * p.dur });
         d += ch === " " ? 0.03 : Math.max(0.2, atlas.advance(ch)) * 0.11;
       }
     }
@@ -243,7 +246,45 @@ export function ribbon(shared: Uniforms, atlas: GlyphAtlas, words: string[], tie
     uColorA: { value: new THREE.Color("#c98a62") },
     uColorB: { value: new THREE.Color("#fff0d2") },
   };
-  return { mesh: staticGlyphMesh(glyphs, uniforms), uniforms };
+  const mesh = staticGlyphMesh(glyphs, uniforms);
+  // the satin itself, with a gold hem; it unrolls with the same progress as the lettering
+  for (const p of paths) {
+    const N = 90;
+    const pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [];
+    for (let i = 0; i <= N; i++) {
+      const s = i / N;
+      const a = p.f(s), t = p.f(Math.min(1, s + 0.005)).sub(p.f(Math.max(0, s - 0.005))).normalize();
+      const n = a.clone().sub(tie).setY(0).normalize();
+      const up = new THREE.Vector3().crossVectors(n, t).normalize();
+      if (up.y < 0) up.negate();
+      for (const side of [-1, 1]) {
+        const q = a.clone().addScaledVector(up, side * p.width * 0.62);
+        pos.push(q.x, q.y, q.z);
+        uv.push(s, side);
+        nor.push(n.x, n.y, n.z);
+      }
+      if (i) idx.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+    g.setIndex(idx);
+    const strip = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      uniforms: { uGrow: uniforms.uGrow, uFade: uniforms.uFade, uStart: { value: p.start }, uDur: { value: p.dur } },
+      side: THREE.DoubleSide, transparent: true,
+      vertexShader: `varying vec2 vUv; varying vec3 vN, vV; void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform float uGrow, uFade, uStart, uDur; varying vec2 vUv; varying vec3 vN, vV;
+        void main(){ if (uGrow * 1.02 < uStart + vUv.x * uDur) discard;
+          float sheen = pow(abs(sin(vUv.x * 11.0 + vUv.y * 1.3)), 6.0);
+          vec3 col = mix(vec3(0.36, 0.04, 0.14), vec3(0.66, 0.15, 0.3), sheen * 0.7 + 0.3 * abs(dot(normalize(vN), normalize(vV))));
+          col = mix(col, vec3(0.95, 0.76, 0.45), smoothstep(0.82, 0.9, abs(vUv.y)));
+          gl_FragColor = vec4(col, uFade); }`,
+    }));
+    strip.frustumCulled = false;
+    mesh.add(strip);
+  }
+  return { mesh, uniforms };
 }
 
 /** A golden thread of letters that leads from flower to flower. */

@@ -59,6 +59,7 @@ attribute vec4 aA, aB, aSeed;
 attribute vec3 aStart;
 attribute float aCell;
 uniform float uBloom, uSpread, uAssemble, uSize, uFade, uWarm, uPulse, uUnfinished, uDrift, uDim, uPix;
+uniform vec4 uPerch;
 uniform vec3 uDeep, uMid, uLight, uEdge;
 
 void main() {
@@ -86,6 +87,7 @@ void main() {
     pos.y += sin(e * 3.14159) * 0.28;
   }
   pos *= 1.0 + 0.008 * sin(uTime * 0.75 + aB.w * 6.0 + v * 2.0) * uMotion;
+  pos.y -= uPerch.w * exp(-dot(p - uPerch.xyz, p - uPerch.xyz) * 9.0) * 0.1;
   // a few letters wander away, linger, and come home
   if (rnd > 0.93 && uDrift > 0.0) {
     float f = fract(rnd * 191.0);
@@ -134,7 +136,7 @@ void main() {
   // letters still waiting to attach must not crowd the lens in close-ups
   vAlpha *= mix(smoothstep(2.0, 7.5, -mv.z) * 0.85, 1.0, smoothstep(0.35, 0.95, e));
   // tiny rim letters would alias into dots: let the petal's own lip take over at a distance
-  if (edge > 0.5) vAlpha *= mix(0.22, 1.0, smoothstep(4.0, 15.0, size * uPix / -mv.z));
+  if (edge > 0.5) vAlpha *= mix(0.08, 0.85, smoothstep(7.0, 22.0, size * uPix / -mv.z));
   depthLook(mv);
 }
 `;
@@ -143,7 +145,9 @@ export const PETAL_SURF_VERT = /* glsl */ `
 ${PETAL_GLSL}
 attribute vec2 aUV;
 attribute vec4 aA, aB;
-uniform float uBloom, uSpread, uAssemble, uTime, uMotion, uUnfinished;
+uniform float uBloom, uSpread, uAssemble, uTime, uMotion, uUnfinished, uAspect, uPointerStr;
+uniform vec2 uPointer;
+uniform vec4 uPerch;
 varying vec2 vP;
 varying vec3 vN, vV;
 varying float vT, vAppear, vDist;
@@ -153,7 +157,13 @@ void main() {
   vec3 du = petalPoint(u + 0.012, v, aA, aB, uBloom, uSpread) - p;
   vec3 dv = petalPoint(u, v + 0.012, aA, aB, uBloom, uSpread) - p;
   p *= 1.0 + 0.008 * sin(uTime * 0.75 + aB.w * 6.0 + v * 2.0) * uMotion;
+  p.y -= uPerch.w * exp(-dot(p - uPerch.xyz, p - uPerch.xyz) * 9.0) * 0.1;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  vec4 clip = projectionMatrix * mv;
+  vec2 wd = (clip.xy / max(clip.w, 0.001) - uPointer) * vec2(uAspect, 1.0);
+  float wf = exp(-dot(wd, wd) * 38.0) * uPointerStr * uMotion;
+  mv.xy += normalize(wd + 1e-4) * wf * 0.085;
+  mv.z += wf * 0.1;
   vN = normalize(normalMatrix * cross(du, dv));
   vV = -mv.xyz;
   vP = aUV;
@@ -167,19 +177,27 @@ void main() {
 
 export const PETAL_SURF_FRAG = /* glsl */ `
 uniform vec3 uDeep, uMid, uLight, uEdge;
-uniform float uFade, uFocus, uWarm, uPulse, uDim;
+uniform float uFade, uFocus, uWarm, uPulse, uDim, uGhost;
 varying vec2 vP;
 varying vec3 vN, vV;
 varying float vT, vAppear, vDist;
 const vec3 LIGHT = vec3(-0.394, 0.69, 0.607);
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hsh(i), hsh(i + vec2(1, 0)), f.x), mix(hsh(i + vec2(0, 1)), hsh(i + 1.0), f.x), f.y); }
 void main() {
   if (vAppear * uFade <= ign(gl_FragCoord.xy) + 0.001) discard;
   float u = vP.x, v = vP.y;
   vec3 n = normalize(vN), V = normalize(vV);
   float inner = 0.0;
   if (dot(n, V) < 0.0) { n = -n; inner = 1.0; }
+  // procedural normal map: branching veins and cell grain, bent in screen space
+  float grain = vnoise(vec2(u * 11.0, v * 9.0) + vT * 17.0);
+  float height_ = sin(u * 30.0 / (0.35 + v) + grain * 2.2) * 0.5 * smoothstep(0.05, 0.45, v) + vnoise(vec2(u * 38.0, v * 30.0)) * 0.45;
+  n = normalize(n - vec3(dFdx(height_), dFdy(height_), 0.0) * 0.32);
   float ao = smoothstep(0.02, 1.0, v * 0.78 + vT * 0.3);
+  ao *= 1.0 - 0.22 * smoothstep(0.55, 1.0, abs(u)) * (1.0 - v);
   float diff = dot(n, LIGHT) * 0.5 + 0.5;
   vec3 col = mix(uDeep * 0.22, mix(uDeep * 0.95, uMid * 0.62, smoothstep(0.55, 1.0, v)), ao);
   col *= 0.35 + 1.05 * diff * diff;
@@ -188,8 +206,10 @@ void main() {
   col += uMid * back * 0.13 * ao;
   float fres = pow(1.0 - abs(dot(n, V)), 2.6);
   col += uMid * fres * 0.3 * ao;
-  // veins
-  col *= 0.93 + 0.07 * sin(u * 38.0 + sin(v * 7.0) * 2.0);
+  // velvet-satin: roughness varies across each petal
+  float rough = vnoise(vec2(u * 3.0, v * 4.0) + vT * 9.0);
+  col += mix(uLight, vec3(1.0, 0.92, 0.85), 0.5) * pow(max(dot(n, normalize(LIGHT + V)), 0.0), mix(34.0, 7.0, rough)) * mix(0.2, 0.07, rough) * ao;
+  col *= 0.94 + 0.12 * grain;
   // luminous rim: this is what draws the silhouette of every petal
   float rim = max(smoothstep(0.93 - fwidth(v) * 1.5, 1.0, v), smoothstep(0.95, 1.0, abs(u)) * smoothstep(0.35, 0.9, v));
   col = mix(col, mix(uLight, uEdge, 0.55) * (0.42 + 0.42 * diff), rim * 0.52);
@@ -197,7 +217,13 @@ void main() {
   col += vec3(0.914, 0.749, 0.514) * (uWarm * (1.0 - v) * 0.45 + uPulse * smoothstep(0.3, 0.0, vT) * 0.35);
   col = mix(vec3(0.035, 0.024, 0.07), col, exp(-max(vDist - uFocus - 1.2, 0.0) * 0.08));
   col *= 1.0 - uDim * 0.62;
-  gl_FragColor = vec4(col, 1.0);
+  float alpha = 1.0;
+  if (uGhost > 0.0) {
+    float edge = max(rim, fres);
+    col = mix(col, vec3(0.62, 0.6, 0.74) + vec3(0.38) * edge + 0.1 * diff, uGhost);
+    alpha = mix(1.0, 0.36 + 0.55 * edge, uGhost);
+  }
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
