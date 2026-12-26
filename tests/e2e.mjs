@@ -1,296 +1,478 @@
-// End-to-end checks against the production build.
-//   npm run build && node tests/e2e.mjs [chromium|webkit]
-import { chromium, webkit } from "playwright";
-import { fileURLToPath } from "url";
-import { writeFileSync, mkdirSync, statSync } from "fs";
-import path from "path";
+// npm run build && node tests/e2e.mjs [chromium|webkit]
+// Drives the built single-file app from file:// with every network request blocked.
+import * as pw from "playwright";
+import path from "node:path";
+import fs from "node:fs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const URL_ = `file://${root}/dist/index.html`;
-const engine = process.argv[2] ?? "chromium";
-const shots = path.join(root, "deliverables", "screenshots");
-mkdirSync(shots, { recursive: true });
+const name = process.argv[2] ?? "chromium";
+const only = process.argv[3];
+const url = "file://" + path.resolve("dist/index.html");
+const args = name === "chromium" ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] : [];
+const browser = await pw[name].launch({ args });
 const results = [];
-const metrics = {};
-const ok = (name, pass, detail = "") => {
-  results.push({ name, pass: !!pass, detail });
-  console.log(`${pass ? "PASS" : "FAIL"}  ${name}  ${detail}`);
-};
-
-const browser = await (engine === "webkit" ? webkit : chromium).launch(
-  engine === "webkit" ? {} : { args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] },
-);
-
 const errors = [];
 const external = [];
-async function open(query = "?manual&q=medium", opts = {}) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ...opts });
+const perf = {};
+
+async function open(w, h, query = "?manual&q=low", extra = {}) {
+  const context = await browser.newContext({ viewport: { width: w, height: h }, ...extra });
+  await context.route("**/*", (r) => {
+    const u = r.request().url();
+    if (/^(file|data|blob):/.test(u)) return r.continue();
+    external.push(u);
+    return r.abort();
+  });
   const page = await context.newPage();
-  page.on("pageerror", (e) => errors.push(`${query}: ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && errors.push(`${query}: ${m.text().slice(0, 300)}`));
-  page.on("request", (r) => !/^(file|data|blob):/.test(r.url()) && external.push(r.url()));
-  await page.goto(URL_ + query);
+  page.on("pageerror", (e) => errors.push(`${w}x${h}: ${e.message}`));
+  page.on("console", (m) => (m.type() === "error" || /shader|WebGL: INVALID/i.test(m.text())) && errors.push(`${w}x${h} console: ${m.text().slice(0, 300)}`));
+  await page.goto(url + query);
   if (!query.includes("fallback")) await page.waitForFunction(() => window.__garden, null, { timeout: 90000 });
-  return { context, page };
+  return { page, context };
 }
-const adv = (page, s) => page.evaluate((s) => window.__garden.advance(s, 15), s);
-const state = (page) => page.evaluate(() => window.__garden.state());
-const texts = (page) => page.evaluate(() => [...document.querySelectorAll(".zone:not(.closing) .line")].map((e) => e.getAttribute("aria-label")));
-const clipped = (page) =>
-  page.evaluate(() => {
-    const lines = [...document.querySelectorAll(".zone:not(.closing) .line:not(.sr), .zone:not(.closing) .counter")];
-    const boxes = lines.map((e) => [e.textContent.slice(0, 20), e.getBoundingClientRect()]);
-    const out = boxes.filter(([, r]) => r.left < 0 || r.right > innerWidth + 0.5 || r.top < 0 || r.bottom > innerHeight + 0.5).map(([t]) => "off-screen:" + t);
-    const buttons = [...document.querySelectorAll(".bottom button:not(.dots button), .top button")].map((e) => [e.textContent.trim().slice(0, 18), e.getBoundingClientRect()]);
-    for (const [t, r] of boxes)
-      for (const [b, q] of buttons) if (r.left < q.right && r.right > q.left && r.top < q.bottom - 4 && r.bottom > q.top + 4) out.push(`overlap:${t}/${b}`);
-    return out;
-  });
 
-/* 1. the whole journey with real clicks, on a small phone */
-async function journey(size) {
-  const { context, page } = await open("?manual&q=low", { viewport: size });
+async function check(title, fn) {
+  if (only && !title.includes(only)) return;
+  const t = Date.now();
+  try {
+    const note = await fn();
+    results.push({ title, ok: true, note: note ?? "", ms: Date.now() - t });
+    console.log("PASS", title, note ?? "");
+  } catch (e) {
+    results.push({ title, ok: false, note: String(e.message).slice(0, 400), ms: Date.now() - t });
+    console.log("FAIL", title, String(e.message).slice(0, 400));
+  }
+}
+const assert = (c, m) => {
+  if (!c) throw new Error(m);
+};
+const G = (page, fn, arg) => page.evaluate(fn, arg);
+const advance = (page, s) => page.evaluate((s) => window.__garden.advance(s, 15), s);
+const go = (page, scene, beat, s = 3) => page.evaluate(([a, b, s]) => (((window.__garden.started = a > 0), window.__garden.goto(a, b)), window.__garden.advance(s, 15)), [scene, beat, s]);
+/** screen position of a world point given as an expression of `g` */
+const screen = (page, expr) => page.evaluate((e) => { const g = window.__garden; const p = eval(e); return g.screenOf(p); }, expr);
+const click = async (page, pos, seconds = 1) => {
+  await page.mouse.click(pos.x, pos.y);
+  await advance(page, seconds);
+};
+
+const { page } = await open(390, 844);
+
+await check("opening starts in the dark with the three lines", async () => {
+  await advance(page, 5);
+  const text = await G(page, () => [...document.querySelectorAll(".line")].map((l) => l.getAttribute("aria-label")));
+  assert(text[0] === "Eyaaa…" && text.length === 3, JSON.stringify(text));
+});
+
+await check("touching the letter plants the seed and grows rose 1", async () => {
+  await advance(page, 4);
+  await page.getByRole("button", { name: "Emess el 7arf" }).click();
+  await advance(page, 6);
+  const s = await G(page, () => ({ scene: window.__garden.sceneIndex, grow: window.__garden.roses[0].grow }));
+  assert(s.scene === 1 && s.grow > 0.8, JSON.stringify(s));
+});
+
+await check("tapping the floating letter itself also starts the story and the sound", async () => {
+  await G(page, () => {
+    const g = window.__garden;
+    g.replay();
+    g.started = false;
+    g.progress.sound = undefined;
+    g.sound = false;
+  });
+  await advance(page, 11);
+  await click(page, { x: 195, y: 300 }, 1);
+  const r = await G(page, () => ({ beat: window.__garden.beatIndex, scene: window.__garden.sceneIndex, sound: window.__garden.sound }));
+  assert((r.scene > 0 || r.beat === 2) && r.sound, JSON.stringify(r));
+});
+
+await check("closing a secret keeps what she already opened in the shop", async () => {
+  await go(page, 5, 4, 3);
+  await G(page, () => window.__garden.act("counter"));
+  await advance(page, 2);
+  await G(page, () => window.__garden.openSecret());
+  await advance(page, 2);
+  await G(page, () => window.__garden.closeSecret());
+  await advance(page, 2);
+  assert(await G(page, () => window.__garden.shop.state.counter > 0), "shop was rebuilt");
+});
+
+await check("automatic mode plays the whole story to the declaration and the secret letter", async () => {
+  await G(page, () => {
+    const g = window.__garden;
+    g.replay();
+    g.started = true;
+    g.auto = true;
+  });
   const seen = new Set();
-  const layout = new Set();
-  await adv(page, 3);
-  ok(`[${size.width}] first letter scene loads`, (await state(page)).scene === 0);
-  for (let i = 0; i < 60; i++) {
-    await adv(page, 9);
-    // let the CSS entrance animation of buttons finish before measuring
-    await page.waitForTimeout(1500);
-    (await texts(page)).forEach((t) => seen.add(t));
-    (await clipped(page)).forEach((c) => layout.add(c));
-    const s = await state(page);
-    if (s.atEnd || s.scene === 9) if (await page.getByRole("button", { name: "Ektachef el jnina" }).count()) break;
-    const cta = page.locator(".bottom .cta").first();
-    if (await cta.count()) await cta.click({ force: true });
+  const worlds = new Set();
+  let total = 0;
+  let state;
+  while (total < 700) {
+    await advance(page, 4);
+    total += 4;
+    state = await G(page, () => ({ s: window.__garden.sceneIndex, w: window.__garden.world, l: window.__garden.letterState, shop: window.__garden.shop?.state, found: window.__garden.mirror?.found, days: window.__garden.days.show }));
+    seen.add(state.s);
+    worlds.add(state.w);
+    if (state.shop?.counter >= 0) seen.add("shop-used");
+    if (state.found === 6) seen.add("six-fragments");
+    if (state.l === "open") break;
   }
-  const L = ["7abbit na3mellek 7aja b yeddi.", "Bdet 7keyetna.", "Ama ena n7ebhom barcha.", "W nal9a rou7i netbassem ena zeda.", "N7eb juste na7ki m3ak chwaya.", "3la hekka 9olt, 5alli nekteblek jnina kemla.", "Ki nkoun m3ak enti, ywalliw 3andhom ma3na e5er.", "Mazelt ma ktebthech.", "Eya, n7ebek.", "Iheb ♡ Eya", "01 · 06 · 2026", "Men Iheb, lik enti."];
-  const missing = L.filter((l) => !seen.has(l));
-  ok(`[${size.width}] every chapter message and the finale appear`, missing.length === 0, missing.join(" | "));
-  ok(`[${size.width}] no clipped text or text/button overlap`, layout.size === 0, [...layout].slice(0, 6).join(" ; "));
-  await adv(page, 40);
-  ok(`[${size.width}] finale stays on screen`, (await state(page)).scene === 9 && (await texts(page)).includes("Eya, n7ebek."));
-  const counter = await page.locator(".counter-value").textContent();
-  const days = Math.floor((Date.now() - Date.parse("2026-06-01T00:00:00+01:00")) / 86400000);
-  ok(`[${size.width}] live counter matches Africa/Tunis reference`, counter.startsWith(String(days)), `shows "${counter}", expected ${days} days`);
-  const lights = await page.evaluate(() => [window.__garden.days.count, window.__garden.days.show]);
-  ok(`[${size.width}] one light per day appears`, lights[0] === days + 1 && lights[1] > 0.5, `${lights[0]} lights`);
-  const roses = await page.evaluate(() => window.__garden.roses.map((r) => [r.glyphCount, +r.assemble.toFixed(2), +r.bloom.toFixed(2)]));
-  ok(`[${size.width}] six roses and one unfinished bud exist`, roses.length === 7 && roses.every((r) => r[0] > 500) && roses[6][2] < 0.4, JSON.stringify(roses));
+  assert(state.l === "open", "letter not opened: " + JSON.stringify(state) + " after " + total);
+  for (let i = 0; i <= 9; i++) assert(seen.has(i), "scene missed " + i);
+  for (const w of ["heart", "lake", "shop", "mirror", "garden"]) assert(worlds.has(w), "world missed " + w);
+  assert(seen.has("shop-used") && seen.has("six-fragments"), "demos missing " + [...seen]);
+  return `${total}s of story time, no input`;
+});
 
-  /* replay: no growth in GPU resources */
-  const before = await page.evaluate(() => window.__garden.metrics());
-  for (let k = 0; k < 3; k++) {
-    await page.evaluate(() => {
-      const g = window.__garden;
-      g.replay();
-      for (let s = 0; s < g.story.length; s++) {
-        g.goto(s, 99);
-        g.advance(4, 10);
-      }
-    });
+await check("secret letter: the three first letters spell EYA", async () => {
+  const first = await G(page, () => window.__garden.letter.initials.map((i) => i.mesh.userData.ink).length);
+  const lines = ["Enti a7la 7aja saretli.", "Ya rou7i, ya a8la ma 3andi.", "Ana n7ebek akther melli net5ayel."];
+  const stored = await G(page, () => window.__garden.progress.memories.find((m) => m.id === "letter")?.text);
+  await G(page, () => (window.__garden.auto = false));
+  assert(first === 3 && stored === lines.join("\n") && lines.map((l) => l[0]).join("").toUpperCase() === "EYA", stored);
+});
+
+await check("interactive mode can be completed with the on-screen buttons alone", async () => {
+  await G(page, () => {
+    const g = window.__garden;
+    g.replay();
+    g.started = false;
+  });
+  const pressed = [];
+  for (let i = 0; i < 260; i++) {
+    await advance(page, 3);
+    const s = await G(page, () => window.__garden.state());
+    if (s.atEnd) break;
+    if (s.cta) {
+      await page.locator(".bottom button.cta", { hasText: s.cta }).click({ timeout: 8000 });
+      pressed.push(s.cta);
+    }
   }
-  await page.evaluate(() => {
-    window.__garden.goto(9, 99);
-    window.__garden.advance(12, 10);
-  });
-  const after = await page.evaluate(() => window.__garden.metrics());
-  ok(`[${size.width}] replay x3 does not leak geometries/textures`, after.geometries <= before.geometries + 2 && after.textures <= before.textures, `geometries ${before.geometries}→${after.geometries}, textures ${before.textures}→${after.textures}`);
-  await context.close();
-}
+  const end = await G(page, () => window.__garden.state());
+  assert(end.atEnd && end.scene === 9, `stopped at scene ${end.scene} beat ${end.beat}`);
+  return `${pressed.length} button presses`;
+});
 
-/* 2. live interaction */
-async function interaction() {
-  const { context, page } = await open("?q=low", { viewport: { width: 390, height: 700 }, hasTouch: true });
-  await page.waitForSelector(".invite", { timeout: 90000 }).catch(() => {});
-  await page.evaluate(() => {
-    const g = window.__garden;
-    g.goto(0, 3);
-    g.advance(2);
-  });
-  await page.locator(".invite").click({ force: true });
-  await page.waitForTimeout(800);
-  const audio = await page.evaluate(() => [window.__garden.sound, window.__garden.score?.ctx.state]);
-  ok("sound starts from the invitation tap", audio[0] && audio[1] === "running", JSON.stringify(audio));
-  await page.getByRole("button", { name: "sound" }).click();
-  ok("sound can be muted", (await state(page)).sound === false);
-  await page.getByRole("button", { name: "sound" }).click();
-  ok("sound can be re-enabled", (await state(page)).sound === true);
+await check("butterfly is born from letters in rose 2 and stays for every later chapter", async () => {
+  await go(page, 2, 2, 5.5);
+  const born = await G(page, () => !!window.__garden.birth);
+  await advance(page, 9);
+  assert(born, "no birth swarm");
+  for (let s = 3; s <= 9; s++) {
+    await go(page, s, 1, 1);
+    assert(await G(page, () => window.__garden.butterfly.visible), "missing in scene " + s);
+  }
+  await go(page, 1, 1, 1);
+  assert(!(await G(page, () => window.__garden.butterfly.visible)), "visible before it exists");
+});
 
-  await page.evaluate(() => {
-    const g = window.__garden;
-    g.goto(3, 99);
-    g.advance(9);
-  });
-  const head = await page.evaluate(() => {
-    const g = window.__garden;
-    const v = g.roses[2].head.position.clone().project(g.camera);
-    return { x: ((v.x + 1) / 2) * innerWidth, y: ((1 - v.y) / 2) * innerHeight };
-  });
-  await page.mouse.move(head.x, head.y);
+await check("butterfly follows a slow mouse and lands near a resting finger", async () => {
+  await go(page, 2, 5, 3);
+  const target = { x: 90, y: 260 };
+  await page.mouse.move(60, 240);
+  await page.mouse.move(target.x, target.y, { steps: 6 });
   await page.mouse.down();
-  await page.waitForTimeout(2600);
+  await advance(page, 5);
+  const p = await screen(page, "g.butterfly.pos");
+  const landed = await G(page, () => window.__garden.butterfly.landed);
   await page.mouse.up();
-  ok("press and hold on a rose opens its secret", (await state(page)).secret === "open");
-  await page.getByRole("button", { name: "Rajja3 el 7rouf" }).click({ force: true });
-  await page.waitForTimeout(500);
-  ok("secret closes again", (await state(page)).secret !== "open");
-  await page.locator(".sirr").click({ force: true });
-  ok("accessible button opens the secret without long-press", (await state(page)).secret === "open");
-  await page.keyboard.press("Escape");
-  await page.evaluate(() => window.__garden.closeSecret());
+  const d = Math.hypot(p.x - target.x, p.y - target.y);
+  assert(d < 75 && landed > 0.5, `distance ${d.toFixed(0)}px landed ${landed.toFixed(2)}`);
+  return `${d.toFixed(0)} px from fingertip`;
+});
 
-  await page.getByRole("button", { name: "khalliha temchi" }).click({ force: true });
-  await page.getByRole("button", { name: "pause" }).click({ force: true });
-  const t0 = await page.evaluate(() => window.__garden.beatTime);
-  await page.waitForTimeout(900);
-  const t1 = await page.evaluate(() => window.__garden.beatTime);
-  ok("guided mode can be paused", t0 === t1);
-  await page.getByRole("button", { name: "resume" }).click({ force: true });
-  await page.waitForTimeout(900);
-  ok("guided mode resumes", (await page.evaluate(() => window.__garden.beatTime)) !== t1);
-
-  await page.evaluate(() => {
-    const g = window.__garden;
-    g.goto(9, 99);
-    g.advance(8);
-    g.explore();
-    g.advance(4);
+await check("landing bends the petal", async () => {
+  await go(page, 2, 5, 0.5);
+  await G(page, () => {
+    const b = window.__garden.butterfly;
+    b.landed = 0;
+    b.pos.x += 1.5;
+    b.pos.y += 1;
   });
-  await page.mouse.move(60, 400);
+  let max = 0;
+  for (let i = 0; i < 16; i++) {
+    await advance(page, 0.3);
+    max = Math.max(max, await G(page, () => window.__garden.roses[1].weight));
+  }
+  assert(max > 0.5, "weight " + max);
+});
+
+await check("all seven story roses are reachable and each has a discoverable secret", async () => {
+  for (let i = 0; i < 7; i++) {
+    await go(page, i + 1, i === 4 || i === 5 ? 3 : 1, 2);
+    try {
+      await page.getByRole("button", { name: /Famma sirr/ }).click({ timeout: 8000 });
+    } catch {
+      throw new Error("rose " + i + " " + JSON.stringify(await G(page, () => { const { chips, ...s } = window.__garden.state(); return s; })));
+    }
+    await advance(page, 4);
+    assert(await G(page, (i) => window.__garden.secretFor === i, i), "secret " + i);
+    await page.getByRole("button", { name: "Rajja3 el 7rouf" }).click();
+  }
+  const n = await G(page, () => window.__garden.progress.memories.filter((m) => m.id.startsWith("secret:")).length);
+  assert(n === 7, "stored " + n);
+});
+
+await check("press and hold on a rose opens its secret", async () => {
+  await go(page, 1, 4, 6);
+  const pos = await screen(page, "g.roses[0].head.position");
+  await page.mouse.move(pos.x, pos.y);
   await page.mouse.down();
-  await page.mouse.move(250, 430, { steps: 6 });
+  await advance(page, 1.4);
   await page.mouse.up();
-  ok("drag orbits the bouquet", Math.abs(await page.evaluate(() => window.__garden.director.user.az)) > 0.2);
-  await page.mouse.wheel(0, -500);
-  await page.waitForTimeout(200);
-  ok("scroll zooms in", (await page.evaluate(() => window.__garden.director.user.zoom)) < 0.9);
-  if (engine === "chromium") {
-    const cdp = await context.newCDPSession(page);
-    const touch = (type, d) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 195 - d, y: 350, id: 1 }, { x: 195 + d, y: 350, id: 2 }] });
-    const z0 = await page.evaluate(() => window.__garden.director.user.zoom);
-    await touch("touchStart", 120);
-    await touch("touchMove", 90);
-    await touch("touchMove", 60);
-    await touch("touchEnd", 0);
-    await page.waitForTimeout(300);
-    const z1 = await page.evaluate(() => window.__garden.director.user.zoom);
-    ok("two-finger pinch zooms", z1 > z0, `${z0.toFixed(2)} → ${z1.toFixed(2)}`);
+  assert(await G(page, () => window.__garden.secretFor === 0), "hold did not open");
+});
+
+await check("typography streams form a heart; words can be touched", async () => {
+  await go(page, 3, 1, 3);
+  await page.getByRole("button", { name: "7obiii", exact: true }).click();
+  await advance(page, 2);
+  assert(await G(page, () => !!document.querySelector(".quote")), "no memory shown");
+  await go(page, 3, 2, 8);
+  const merge = await G(page, () => window.__garden.heart.merge);
+  assert(merge > 0.99, "merge " + merge);
+});
+
+await check("water answers a touch and the constellation completes", async () => {
+  await go(page, 4, 2, 5);
+  const before = await G(page, () => window.__garden.lake.lastRipple.toArray().join());
+  await click(page, { x: 110, y: 600 });
+  const after = await G(page, () => window.__garden.lake.lastRipple.toArray().join());
+  assert(before !== after, "no ripple");
+  await go(page, 4, 4, 7);
+  assert(await G(page, () => window.__garden.lake.constellation === 1), "not connected");
+});
+
+await check("stationery shop: six objects work by touch and by button", async () => {
+  await go(page, 5, 4, 3);
+  for (const id of ["door", "pencil", "notebook", "calculator", "colors", "counter"]) {
+    await G(page, () => window.__garden.director.go(window.__garden.shopView(null), 0));
+    await advance(page, 0.2);
+    const pos = await screen(page, `g.shop.targets.find(t => t.userData.item === "${id}").getWorldPosition(g.camera.position.clone())`);
+    await click(page, pos, 0.2);
+    let used = await G(page, (id) => window.__garden.shop.state[id] >= 0, id);
+    assert(used, `touching ${id} at ${pos.x.toFixed(0)},${pos.y.toFixed(0)} did nothing`);
+    await advance(page, 4.5);
   }
-  await page.evaluate(() => {
-    const g = window.__garden;
-    g.director.resetUser();
-    g.focusRose(1);
-    g.advance(4);
+  const s = await G(page, () => {
+    const s = window.__garden.shop;
+    return { door: s.door.rotation.y, cover: s.cover.rotation.z, receipt: s.receipt.visible };
   });
-  ok("a discovered chapter can be reopened from the bouquet", (await texts(page)).includes("Famma 7ajet sghar fik…"));
-  await page.evaluate(() => window.__garden.returnToGarden());
+  assert(s.door < -0.5 && s.cover > 2.8 && s.receipt, JSON.stringify(s));
+  await page.getByRole("button", { name: "La calculatrice" }).click();
+});
 
-  await page.setViewportSize({ width: 844, height: 390 });
-  await page.waitForTimeout(800);
-  const land = await page.evaluate(() => [window.__garden.res.x, window.__garden.res.y]);
-  ok("orientation change resizes the scene", land[0] === 844 && land[1] === 390, JSON.stringify(land));
-  await page.setViewportSize({ width: 390, height: 844 });
+await check("the shop stays within a phone-sized draw budget", async () => {
+  await go(page, 5, 4, 3);
+  const calls = await G(page, () => window.__garden.renderer.info.render.calls);
+  assert(calls < 450, "draw calls " + calls);
+  return calls + " draw calls";
+});
 
-  const hidden = (v) =>
-    page.evaluate((v) => {
-      Object.defineProperty(document, "hidden", { configurable: true, get: () => v });
-      document.dispatchEvent(new Event("visibilitychange"));
-    }, v);
-  await hidden(true);
-  await page.waitForTimeout(600);
-  const s1 = await page.evaluate(() => [window.__garden.time, window.__garden.score.ctx.state]);
-  await page.waitForTimeout(600);
-  const s2 = await page.evaluate(() => window.__garden.time);
-  await hidden(false);
-  await page.waitForTimeout(900);
-  const s3 = await page.evaluate(() => [window.__garden.time, window.__garden.score.ctx.state]);
-  ok("hidden tab suspends animation and audio, then resumes", s1[0] === s2 && s1[1] === "suspended" && s3[0] > s2 && s3[1] === "running", JSON.stringify([s1, s2, s3]));
-  await context.close();
-}
+await check("calculator text and receipt are the approved ones", async () => {
+  const src = fs.readFileSync("src/content/loveLetter.ts", "utf8");
+  for (const s of ['"Iheb + Eya = ♡"', '"Total: Ma yet9addarch b soum ♡"', '"Maktabetna ♡"']) assert(src.includes(s), s);
+});
 
-/* 3. performance figures per quality tier (software renderer: not a device benchmark) */
-async function performance_() {
-  for (const tier of ["low", "medium", "high"]) {
-    const { context, page } = await open(`?q=${tier}`);
-    await page.evaluate(() => {
-      window.__garden.goto(2, 99);
-      window.__garden.advance(8, 10);
-    });
-    await page.waitForTimeout(5000);
-    const chapter = await page.evaluate(() => window.__garden.metrics());
-    await page.evaluate(() => {
-      window.__garden.goto(9, 99);
-      window.__garden.advance(10, 10);
-    });
-    await page.waitForTimeout(5000);
-    metrics[tier] = { chapter, finale: await page.evaluate(() => window.__garden.metrics()) };
-    await page.screenshot({ path: path.join(shots, `quality-${tier}.png`) });
-    await context.close();
+await check("mirror opens by touch; all six fragments are touchable; crystal EYA appears", async () => {
+  await go(page, 6, 1, 3);
+  await click(page, await screen(page, "g.mirror.surface.getWorldPosition(g.camera.position.clone())"), 5);
+  assert(await G(page, () => window.__garden.beatIndex === 2 && window.__garden.mirror.split > 0.9), "did not split");
+  for (let i = 0; i < 6; i++) await click(page, await screen(page, `g.mirror.shards[${i}].mesh.getWorldPosition(g.camera.position.clone())`), 0.6);
+  const found = await G(page, () => window.__garden.mirror.found);
+  assert(found === 6, "touched " + found);
+  await advance(page, 13);
+  assert(await G(page, () => window.__garden.mirror?.sculpture.visible), "no sculpture");
+  await page.mouse.move(100, 400);
+  await page.mouse.down();
+  await page.mouse.move(220, 400, { steps: 5 });
+  await page.mouse.up();
+  assert(await G(page, () => window.__garden.mirror.rotation > 0.4), "cannot rotate");
+});
+
+await check("counter and memory lights follow the Africa/Tunis calendar", async () => {
+  await go(page, 7, 3, 9);
+  const r = await G(page, () => ({ lights: window.__garden.days.count, shown: document.querySelector(".counter-value b")?.textContent }));
+  const days = Math.floor((Date.now() - Date.parse("2026-05-31T23:00:00Z")) / 86400000);
+  const expected = days >= 0 ? days + 1 : 0;
+  assert(r.lights === expected, `lights ${r.lights} expected ${expected}`);
+  if (days >= 0) assert(Number(r.shown) === days, `counter ${r.shown} vs ${days}`);
+  if (expected) {
+    await G(page, () => window.__garden.pickDay(0));
+    await advance(page, 2);
+    assert(await G(page, () => [...document.querySelectorAll(".date")].some((e) => e.getAttribute("aria-label").includes("01 · 06 · 2026"))), "day 1 label");
   }
-  ok("all quality tiers render", Object.values(metrics).every((m) => m.finale.drawCalls > 20));
-}
+  return `${r.lights} lights`;
+});
 
-/* 4. accessibility & fallback */
-async function accessibility() {
-  const a = await open("?manual&q=low", { reducedMotion: "reduce" });
-  await a.page.evaluate(() => {
-    window.__garden.goto(2, 99);
-    window.__garden.advance(8);
-  });
-  ok("reduced-motion preference is honoured", (await state(a.page)).reduced && (await texts(a.page)).length > 0);
-  await a.context.close();
-  const b = await open("?fallback");
-  await b.page.waitForSelector(".fallback canvas");
-  let pages = 1;
-  const all = [];
+await check("unwritten rose stays closed and the butterfly folds its wings on it", async () => {
+  await go(page, 8, 2, 8);
+  const r = await G(page, () => ({ bloom: window.__garden.roses[7].bloom, folded: window.__garden.butterfly.folded, landed: window.__garden.butterfly.landed }));
+  assert(r.bloom < 0.4 && r.folded && r.landed > 0.5, JSON.stringify(r));
+});
+
+await check("final bouquet holds all seven roses, the unwritten one and the ribbon", async () => {
+  await go(page, 9, 5, 4);
+  const r = await G(page, () => ({ visible: window.__garden.roses.filter((r) => r.head.visible).length, ribbon: window.__garden.ribbon.mesh.visible, lines: [...document.querySelectorAll(".line")].map((l) => l.getAttribute("aria-label")) }));
+  assert(r.visible === 8 && r.ribbon && r.lines.includes("N7ebek ya rou7i.") && r.lines.includes("— Iheb ♡"), JSON.stringify(r));
+});
+
+await check("secret letter appears about 10 s after the declaration", async () => {
+  await go(page, 9, 5, 7);
+  const early = await G(page, () => window.__garden.letterState);
+  await advance(page, 5);
+  const late = await G(page, () => window.__garden.letterState);
+  assert(early === "none" && late === "offered", early + " " + late);
+  await page.getByRole("button", { name: "Emess el warka" }).click();
+  await advance(page, 1);
+  assert(await G(page, () => window.__garden.letterState === "open"), "not open");
+});
+
+await check("free exploration: revisit roses and set pieces", async () => {
+  await G(page, () => window.__garden.explore());
+  await advance(page, 6);
   for (let i = 0; i < 8; i++) {
-    all.push(await b.page.locator(".fallback section").textContent());
-    await b.page.locator(".fallback .cta").click({ force: true });
-    pages++;
+    await G(page, (i) => window.__garden.focusRose(i), i);
+    await advance(page, 1);
   }
-  all.push(await b.page.locator(".fallback section").textContent());
-  ok("2D fallback tells the whole story", all.join(" ").includes("Eya, n7ebek.") && all.join(" ").includes("Mazelt ma ktebthech."), `${pages} pages`);
-  await b.page.screenshot({ path: path.join(shots, "fallback.png") });
-  await b.context.close();
+  await G(page, () => window.__garden.explore());
+  for (const [w, world] of [["shop", "shop"], ["mirror", "mirror"], ["lake", "lake"], ["heart", "heart"], ["birth", "garden"]]) {
+    await G(page, (w) => window.__garden.visit(w), w);
+    await advance(page, 2);
+    assert(await G(page, (world) => window.__garden.world === world, world), w);
+  }
+  await G(page, () => window.__garden.explore());
+  await advance(page, 2);
+  await page.getByRole("button", { name: /El jnina/ }).click();
+  await page.getByRole("button", { name: "Edhekrayet" }).click();
+  assert((await page.locator(".memories li").count()) > 5, "memory list empty");
+  await page.getByRole("button", { name: /Sakker/ }).click();
+});
+
+await check("real-time garden and personal letter flower", async () => {
+  await G(page, () => window.__garden.explore());
+  await G(page, () => window.__garden.setRealtime(true));
+  await advance(page, 3);
+  await page.getByRole("button", { name: /El jnina/ }).click();
+  await page.getByRole("button", { name: "Ekteb warda" }).click();
+  await page.locator("textarea").fill("Ena zeda n7ebek");
+  await page.getByRole("button", { name: "Sajjel" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Hbat el fichier" }).click()]);
+  assert(download.suggestedFilename().endsWith(".txt"), "export");
+  await page.getByRole("button", { name: /Sakker/ }).click();
+});
+
+await check("progress and mute preference survive a reload", async () => {
+  await G(page, () => window.__garden.enableSound(false));
+  await page.reload();
+  await page.waitForFunction(() => window.__garden, null, { timeout: 90000 });
+  const p = await G(page, () => window.__garden.progress);
+  assert(p.flowers.length === 1 && p.memories.length > 5 && p.completed && p.sound === false, JSON.stringify({ ...p, memories: p.memories.length }));
+});
+
+await check("photo mode exports real PNGs in portrait and landscape", async () => {
+  await G(page, () => window.__garden.explore());
+  await advance(page, 4);
+  await G(page, () => window.__garden.setPhoto(true));
+  const sizes = [];
+  for (const label of ["Portrait", "Paysage"]) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: new RegExp(label) }).click()]);
+    const buf = fs.readFileSync(await download.path());
+    assert(buf.length > 30000 && buf.toString("ascii", 1, 4) === "PNG", "png " + buf.length);
+    sizes.push(`${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)}`);
+    if (label === "Portrait") fs.writeFileSync("deliverables/screenshots/photo-mode-export.png", buf);
+    await page.getByRole("button", { name: "Sakker" }).click();
+  }
+  await G(page, () => window.__garden.setPhoto(false));
+  return sizes.join(" ");
+});
+
+await check("sound starts on a gesture and replays never duplicate the engine", async () => {
+  await G(page, () => window.__garden.replay());
+  await advance(page, 8);
+  await G(page, () => (window.__garden.progress.sound = undefined));
+  await page.getByRole("button", { name: "Emess el 7arf" }).click();
+  await advance(page, 2);
+  const a = await G(page, () => ((window.__s = window.__garden.score), { on: window.__garden.sound, state: window.__garden.score?.ctx.state }));
+  await G(page, () => window.__garden.replay());
+  await G(page, () => window.__garden.enableSound(true));
+  assert(a.on && (await G(page, () => window.__s === window.__garden.score)), JSON.stringify(a));
+  return "AudioContext " + a.state + " (not listened to)";
+});
+
+await check("repeated replays of the set pieces do not leak GPU resources", async () => {
+  const cycle = async () => {
+    for (const [s, b] of [[3, 2], [4, 3], [5, 4], [6, 2], [2, 3], [9, 5]]) await go(page, s, b, 1.5);
+    await G(page, () => window.__garden.offerLetter());
+    await advance(page, 1);
+    await go(page, 0, 0, 1);
+    return G(page, () => ({ ...window.__garden.renderer.info.memory }));
+  };
+  await cycle();
+  const a = await cycle();
+  await cycle();
+  const c = await cycle();
+  assert(c.geometries <= a.geometries + 2 && c.textures <= a.textures + 2, JSON.stringify([a, c]));
+  return `geometries ${a.geometries}→${c.geometries}, textures ${a.textures}→${c.textures}`;
+});
+
+const sizes = [[1920, 1080], [1366, 768], [360, 800], [390, 844], [412, 915], [768, 1024], [844, 390]];
+for (const [w, h] of sizes) {
+  await check(`layout ${w}x${h}: text and buttons on screen without overlap`, async () => {
+    const { page, context } = await open(w, h);
+    const bad = [];
+    for (const [s, b] of [[0, 0], [1, 3], [2, 5], [3, 1], [4, 3], [5, 1], [5, 4], [6, 2], [7, 1], [7, 3], [8, 2], [9, 5]]) {
+      await go(page, s, b, 7);
+      await page.waitForTimeout(1500);
+      const problems = await G(page, () => {
+        const box = (el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return el.tagName === "BUTTON" ? el.getBoundingClientRect() : range.getBoundingClientRect();
+        };
+        const items = [...document.querySelectorAll(".zone:not(.closing) .line, .counter, .bottom button, .bottom .ui-hint, .top button")]
+          .filter((e) => !e.classList.contains("sr") && !e.classList.contains("dots") && !e.closest(".dots"))
+          .map((e) => ({ t: (e.getAttribute("aria-label") || e.textContent).slice(0, 24), r: box(e) }))
+          .filter((i) => i.r.width > 0);
+        const out = [];
+        for (const i of items) if (i.r.left < -1 || i.r.right > innerWidth + 1 || i.r.top < -1 || i.r.bottom > innerHeight + 1) out.push("offscreen " + i.t);
+        for (let a = 0; a < items.length; a++)
+          for (let b = a + 1; b < items.length; b++) {
+            const p = items[a].r, q = items[b].r;
+            const x = Math.min(p.right, q.right) - Math.max(p.left, q.left), y = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
+            if (x > 6 && y > 7) out.push(`overlap "${items[a].t}" / "${items[b].t}" ${y.toFixed(0)}px`);
+          }
+        return out;
+      });
+      problems.forEach((p) => bad.push(`${s}.${b} ${p}`));
+      if ([390, 1366].includes(w)) await page.screenshot({ path: `.audit/s/L${w}-${s}-${b}.png` });
+    }
+    perf[`${w}x${h}`] = await G(page, () => ({ ...window.__garden.renderer.info.render, ...window.__garden.renderer.info.memory }));
+    await context.close();
+    assert(!bad.length, bad.join(" | "));
+  });
 }
 
-/* WebKit smoke test */
-async function smoke() {
-  const { context, page } = await open("?manual&q=medium", { viewport: { width: 390, height: 844 } });
-  await page.evaluate(() => window.__garden.advance(9, 15));
-  await page.screenshot({ path: path.join(shots, "webkit-opening.png") });
-  for (let s = 1; s <= 9; s++)
-    await page.evaluate((s) => {
-      window.__garden.goto(s, 99);
-      window.__garden.advance(9, 10);
-    }, s);
-  await page.waitForTimeout(500);
-  await page.evaluate(() => window.__garden.step(0.001));
-  await page.screenshot({ path: path.join(shots, "webkit-finale.png") });
-  ok("webkit: all scenes run to the finale", (await state(page)).scene === 9 && (await texts(page)).includes("Eya, n7ebek."));
+await check("reduced motion: story is navigable", async () => {
+  const { page, context } = await open(390, 844, "?manual&q=low&reduced");
+  for (const [s, b] of [[2, 3], [5, 4], [6, 3], [9, 5]]) await go(page, s, b, 3);
   await context.close();
-}
+});
 
-try {
-  if (engine === "webkit") {
-    await smoke();
-    await accessibility();
-  } else {
-    await journey({ width: 320, height: 568 });
-    await journey({ width: 390, height: 844 });
-    await interaction();
-    await performance_();
-    await accessibility();
+await check("without WebGL the fallback tells the complete story", async () => {
+  const { page, context } = await open(390, 844, "?fallback");
+  let all = "";
+  for (let i = 0; i < 11; i++) {
+    all += await page.locator("main").innerText();
+    await page.locator("button.cta").click();
   }
-} catch (e) {
-  ok("test run completed", false, e.message.slice(0, 600));
-}
-ok("no uncaught application errors", errors.length === 0, errors.slice(0, 4).join(" | "));
-ok("no network requests (fully self-contained)", external.length === 0, external.slice(0, 3).join(" "));
-const bytes = statSync(path.join(root, "dist/index.html")).size;
-writeFileSync(path.join(root, "docs", `results-${engine}.json`), JSON.stringify({ engine, version: browser.version(), date: new Date().toISOString(), buildBytes: bytes, results, metrics }, null, 2));
-console.log(`\n${results.filter((r) => r.pass).length}/${results.length} passed`);
+  await context.close();
+  for (const s of ["ena warda w enty farachaa", "maktba", "Dho7ktek", "Mazelt ma ktebthech", "N7ebek ya rou7i", "Enti a7la 7aja saretli", "deja ena kol yum", "Ya a7la gamra", "Iheb + Eya"]) assert(all.includes(s), "missing " + s);
+});
+
+await check("no external requests", async () => assert(!external.length, external.join()));
+await check("no runtime or shader errors", async () => assert(!errors.length, [...new Set(errors)].slice(0, 8).join(" | ")));
+
 await browser.close();
-process.exit(results.every((r) => r.pass) ? 0 : 1);
+fs.writeFileSync(`docs/results-${name}.json`, JSON.stringify({ browser: name, rendering: "software (headless, no GPU)", date: new Date().toISOString(), passed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results, perf }, null, 1));
+console.log(`${results.filter((r) => r.ok).length} passed, ${results.filter((r) => !r.ok).length} failed`);

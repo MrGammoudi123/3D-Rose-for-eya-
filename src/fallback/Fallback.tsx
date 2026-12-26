@@ -1,104 +1,120 @@
-/** For devices without WebGL2: the same letter, with roses of letters painted on a 2D canvas. */
+/** The whole story without WebGL: letter-roses drawn in 2D canvas, every message and memory. */
 import { useEffect, useRef, useState } from "react";
-import { loveLetter as L } from "../content/loveLetter";
-import { petalPoint, rosePetals } from "../garden/petal";
+import { loveLetter, quotes, type QuoteId } from "../content/loveLetter";
 import { elapsedSince, zonedInstant } from "../core/time";
 
-function paintRose(cv: HTMLCanvasElement, seed: number, colors: { deep: string; mid: string; light: string; edge: string }, bloom: number, text: string) {
-  const size = 720;
-  cv.width = cv.height = size;
-  const g = cv.getContext("2d")!;
-  const petals = rosePetals(seed, 26);
-  const chars = Array.from(text.replace(/\s+/g, " "));
-  let c = 0;
-  const tilt = 0.82;
-  const project = (p: number[]) => {
-    const y = p[1] * Math.cos(tilt) - p[2] * Math.sin(tilt);
-    const z = p[1] * Math.sin(tilt) + p[2] * Math.cos(tilt);
-    return { x: size / 2 + p[0] * 270, y: size / 2 - (y - 0.1) * 270, z };
-  };
-  // painter's algorithm: far petals first
-  const order = petals
-    .map((p) => ({ p, z: project(petalPoint(0, 0.6, p, bloom)).z }))
-    .sort((a, b) => a.z - b.z);
-  for (const { p } of order) {
-    const outline = [];
-    for (let i = 0; i <= 10; i++) outline.push(project(petalPoint(-1, i / 10, p, bloom)));
-    for (let i = 0; i <= 16; i++) outline.push(project(petalPoint(-1 + i / 8, 1, p, bloom)));
-    for (let i = 10; i >= 0; i--) outline.push(project(petalPoint(1, i / 10, p, bloom)));
-    g.beginPath();
-    outline.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)));
-    g.fillStyle = colors.deep;
-    g.globalAlpha = 0.9;
-    g.fill();
-    g.strokeStyle = colors.edge;
-    g.globalAlpha = 0.45;
-    g.lineWidth = 1.3;
-    g.stroke();
-    g.font = '600 15px "Cormorant Garamond", Georgia, serif';
-    g.textAlign = "center";
-    for (let v = 0.3; v <= 0.95; v += 0.11)
-      for (let u = -0.9; u <= 0.9; u += 0.17) {
-        const q = project(petalPoint(u, v, p, bloom));
-        g.fillStyle = v > 0.7 ? colors.light : colors.mid;
-        g.globalAlpha = 0.35 + 0.65 * v;
-        g.fillText(chars[c++ % chars.length], q.x, q.y);
+const L = loveLetter;
+const q = (id: QuoteId) => ({ quote: (quotes[id] as { text: string }).text });
+
+function Rose({ colors, text, closed }: { colors: { deep: string; mid: string; light: string }; text: string; closed?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const g = ref.current!.getContext("2d")!;
+    g.clearRect(0, 0, 440, 440);
+    let c = 0;
+    const rings = closed ? 5 : 9;
+    for (let ring = rings; ring >= 1; ring--) {
+      const petals = 5;
+      for (let p = 0; p < petals; p++) {
+        const a0 = (p / petals) * Math.PI * 2 + ring * 0.7;
+        const R = (ring / rings) * (closed ? 130 : 205);
+        const grad = g.createRadialGradient(220, 220, 0, 220, 220, R);
+        grad.addColorStop(0, colors.deep);
+        grad.addColorStop(1, colors.mid);
+        g.fillStyle = grad;
+        g.globalAlpha = closed ? 0.35 : 1;
+        g.beginPath();
+        g.moveTo(220, 220);
+        g.quadraticCurveTo(220 + Math.cos(a0) * R * 1.25, 220 + Math.sin(a0) * R * 1.25, 220 + Math.cos(a0 + 0.75) * R, 220 + Math.sin(a0 + 0.75) * R);
+        g.quadraticCurveTo(220 + Math.cos(a0 + 1.4) * R * 1.2, 220 + Math.sin(a0 + 1.4) * R * 1.2, 220, 220);
+        g.fill();
+        g.globalAlpha = 1;
+        g.fillStyle = colors.light;
+        g.font = `italic ${8 + ring}px Georgia`;
+        for (let k = 0.1; k < 1.45 && !closed; k += 13 / R) {
+          g.save();
+          g.translate(220 + Math.cos(a0 + k) * R * 0.93, 220 + Math.sin(a0 + k) * R * 0.93);
+          g.rotate(a0 + k + Math.PI / 2);
+          g.fillText(text[c++ % text.length], 0, 0);
+          g.restore();
+        }
       }
-    g.globalAlpha = 1;
-  }
+    }
+  }, [colors, text, closed]);
+  return <canvas ref={ref} width={440} height={440} aria-hidden="true" />;
 }
 
+type Line = string | { quote: string };
+
 export default function Fallback() {
-  const ref = useRef<HTMLCanvasElement>(null);
   const [page, setPage] = useState(0);
-  const [, tick] = useState(0);
-  const pages = [
-    { title: L.recipient, lines: L.openingMessages.slice(1), rose: L.chapters[0] },
-    ...L.chapters.map((c) => ({ title: c.title, lines: [...c.messages, ...c.personalMemories, c.secretMessage].filter(Boolean), rose: c })),
-    { title: "", lines: L.unwrittenRose.messages, rose: { ...L.unwrittenRose, bloomStage: 0.2 } },
-    { title: L.finale.declaration, lines: [L.finale.names, L.finale.date, L.finale.closingMessage, L.finale.signatureLine], rose: L.chapters[4] },
-  ];
-  const p = pages[page];
-  const last = page === pages.length - 1;
-
+  const [secret, setSecret] = useState(false);
+  const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    document.fonts.load('600 15px "Cormorant Garamond"').finally(() => {
-      if (ref.current) paintRose(ref.current, p.rose.seed, p.rose.palette, p.rose.bloomStage, p.lines.join(" "));
-    });
-  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(id);
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
   }, []);
-
+  const [c0, c1, c2, c3, c4, c5, c6] = L.chapters;
+  const lines: Line[][] = [
+    L.opening.lines,
+    [...c0.narration, "01 · 06 · 2026"],
+    [c1.narration[0], q("warda"), ...c1.narration.slice(1)],
+    [...c2.narration, "Hubyy · 7obiii · Rou7i · 7abibi · Eyaaa · Iheb · Nhbkk · N7bk", q("sbah"), q("wjhk"), q("tfarhedt"), q("hninWqwi"), q("wakti")],
+    [q("gamra"), ...c3.narration, q("rouhGamra"), L.moon.constellation],
+    [q("maktba1"), q("maktba2"), q("maktba3"), ...c4.narration, L.shop.sign, L.shop.notebook.join(" "), L.shop.calculator, L.shop.receipt.join(" · ")],
+    [...c5.narration, ...L.mirror.fragments.map((f) => `${f.title} — ${f.text}`), L.mirror.crystal],
+    [q("akther1"), q("akther2"), ...c6.narration],
+    L.unwritten.narration,
+    [...L.finale.lines, L.finale.signature],
+    [...L.secretLetter.opening, ...L.secretLetter.lines, L.secretLetter.hint, "E · Y · A"],
+  ];
+  const chapter = page >= 1 && page <= 7 ? L.chapters[page - 1] : null;
+  const last = page === lines.length - 1;
   const start = zonedInstant(L.startDate, L.startTime, L.timeZone);
-  const e = start !== null ? elapsedSince(start, Date.now()) : null;
-
+  const e = start === null ? null : elapsedSince(start, now);
+  const palette = chapter?.palette ?? (page === 8 ? L.unwritten.palette : c0.palette);
   return (
     <main className="fallback">
-      <canvas ref={ref} key={page} aria-hidden="true" />
-      <section key={`t${page}`}>
-        <h1>{p.title}</h1>
-        {p.lines.map((l) => (
-          <p key={l}>{l}</p>
-        ))}
-        {last && e && !e.future && (
-          <p className="fallback-count">
-            {L.counterHeading} {e.days} nhar · {e.hours} sa3a · {e.minutes} d9i9a · {e.seconds} theniya
-          </p>
+      <p className="hint">{L.ui.fallback}</p>
+      <Rose colors={palette} closed={page === 8} text={(lines[page].map((l) => (typeof l === "string" ? l : l.quote)).join(" ") + " ").replace(/\n/g, " ")} />
+      {chapter && <h1 className="title">{chapter.title}</h1>}
+      <section aria-live="polite">
+        {secret && chapter ? (
+          <p className="secret-text">{chapter.secretMessage}</p>
+        ) : (
+          lines[page].map((l, i) => (
+            <p key={`${page}-${i}`} className={typeof l === "string" ? "" : "quote"} style={{ whiteSpace: "pre-line" }}>
+              {typeof l === "string" ? l : l.quote}
+            </p>
+          ))
         )}
       </section>
-      <nav>
-        {page > 0 && (
-          <button className="quiet" onClick={() => setPage(page - 1)}>
-            Erja3
-          </button>
-        )}
-        <button className="cta" onClick={() => setPage(last ? 0 : page + 1)}>
-          {last ? "3awed men louel" : page === 0 ? L.openingInvitation : "Kammel"}
+      {page === 7 && e && !e.future && (
+        <>
+          <p className="counter-heading">{L.counter.heading}</p>
+          <p>
+            {e.days} {L.counter.labels.days} · {e.hours} {L.counter.labels.hours} · {e.minutes} {L.counter.labels.minutes} · {e.seconds} {L.counter.labels.seconds}
+          </p>
+          <div className="lights" aria-label={`${e.days + 1}`}>
+            {Array.from({ length: e.days + 1 }, (_, i) => (
+              <i key={i} title={`${L.counter.dayLabel} ${i + 1}`} />
+            ))}
+          </div>
+        </>
+      )}
+      {chapter && (
+        <button className="sirr" onClick={() => setSecret(!secret)}>
+          {secret ? L.ui.closeSecret : L.ui.secret}
         </button>
-      </nav>
+      )}
+      <div className="row">
+        {page > 0 && (
+          <button onClick={() => (setPage(page - 1), setSecret(false))}>{L.ui.back}</button>
+        )}
+        <button className="cta" onClick={() => (setPage(last ? 0 : page + 1), setSecret(false))}>
+          {last ? L.ui.replay : L.ui.next}
+        </button>
+      </div>
     </main>
   );
 }

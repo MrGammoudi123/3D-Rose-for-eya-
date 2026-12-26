@@ -144,7 +144,7 @@ export class Stem {
       uP2: { value: this.p2 },
       uP3: { value: this.p3 },
       uGrow: { value: 0 },
-      uRadius: { value: 0.036 },
+      uRadius: { value: 0.052 },
       uFade: { value: 1 },
       uSize: { value: 0.062 },
     };
@@ -246,7 +246,7 @@ export class Stem {
     this.group.visible = grow > 0.001 && fade > 0.01;
     this.uniforms.uGrow.value = grow;
     this.uniforms.uFade.value = fade;
-    this.uniforms.uRadius.value = 0.036 * Math.min(1, head.scale.x + 0.15);
+    this.uniforms.uRadius.value = 0.052 * Math.min(1, head.scale.x + 0.15);
     this.leaves.forEach((l) => {
       this.point(l.s, l.node.position);
       l.node.rotation.y = l.yaw;

@@ -1,0 +1,308 @@
+{
+ "browser": "webkit",
+ "rendering": "software (headless, no GPU)",
+ "date": "2026-12-26T04:20:16.286Z",
+ "passed": 16,
+ "failed": 23,
+ "results": [
+  {
+   "title": "opening starts in the dark with the three lines",
+   "ok": true,
+   "note": "",
+   "ms": 61
+  },
+  {
+   "title": "touching the letter plants the seed and grows rose 1",
+   "ok": true,
+   "note": "",
+   "ms": 1902
+  },
+  {
+   "title": "tapping the floating letter itself also starts the story and the sound",
+   "ok": true,
+   "note": "",
+   "ms": 65
+  },
+  {
+   "title": "closing a secret keeps what she already opened in the shop",
+   "ok": true,
+   "note": "",
+   "ms": 734
+  },
+  {
+   "title": "automatic mode plays the whole story to the declaration and the secret letter",
+   "ok": false,
+   "note": "page.evaluate: Target page, context or browser has been closed",
+   "ms": 9431
+  },
+  {
+   "title": "secret letter: the three first letters spell EYA",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "interactive mode can be completed with the on-screen buttons alone",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "butterfly is born from letters in rose 2 and stays for every later chapter",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "butterfly follows a slow mouse and lands near a resting finger",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "landing bends the petal",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 0
+  },
+  {
+   "title": "all seven story roses are reachable and each has a discoverable secret",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "press and hold on a rose opens its secret",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "typography streams form a heart; words can be touched",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 0
+  },
+  {
+   "title": "water answers a touch and the constellation completes",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "stationery shop: six objects work by touch and by button",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "the shop stays within a phone-sized draw budget",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "calculator text and receipt are the approved ones",
+   "ok": true,
+   "note": "",
+   "ms": 0
+  },
+  {
+   "title": "mirror opens by touch; all six fragments are touchable; crystal EYA appears",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "counter and memory lights follow the Africa/Tunis calendar",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "unwritten rose stays closed and the butterfly folds its wings on it",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 0
+  },
+  {
+   "title": "final bouquet holds all seven roses, the unwritten one and the ribbon",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "secret letter appears about 10 s after the declaration",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "free exploration: revisit roses and set pieces",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "real-time garden and personal letter flower",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 0
+  },
+  {
+   "title": "progress and mute preference survive a reload",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "photo mode exports real PNGs in portrait and landscape",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "sound starts on a gesture and replays never duplicate the engine",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 0
+  },
+  {
+   "title": "repeated replays of the set pieces do not leak GPU resources",
+   "ok": false,
+   "note": "page.evaluate: Target crashed ",
+   "ms": 1
+  },
+  {
+   "title": "layout 1920x1080: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 22179
+  },
+  {
+   "title": "layout 1366x768: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 27409
+  },
+  {
+   "title": "layout 360x800: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 21205
+  },
+  {
+   "title": "layout 390x844: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 23606
+  },
+  {
+   "title": "layout 412x915: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 21512
+  },
+  {
+   "title": "layout 768x1024: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 22233
+  },
+  {
+   "title": "layout 844x390: text and buttons on screen without overlap",
+   "ok": true,
+   "note": "",
+   "ms": 21501
+  },
+  {
+   "title": "reduced motion: story is navigable",
+   "ok": true,
+   "note": "",
+   "ms": 2574
+  },
+  {
+   "title": "without WebGL the fallback tells the complete story",
+   "ok": true,
+   "note": "",
+   "ms": 3085
+  },
+  {
+   "title": "no external requests",
+   "ok": true,
+   "note": "",
+   "ms": 0
+  },
+  {
+   "title": "no runtime or shader errors",
+   "ok": true,
+   "note": "",
+   "ms": 0
+  }
+ ],
+ "perf": {
+  "1920x1080": {
+   "frame": 28,
+   "calls": 142,
+   "triangles": 196194,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 17
+  },
+  "1366x768": {
+   "frame": 28,
+   "calls": 142,
+   "triangles": 196194,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 17
+  },
+  "360x800": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196196,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 18
+  },
+  "390x844": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196196,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 18
+  },
+  "412x915": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196196,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 18
+  },
+  "768x1024": {
+   "frame": 28,
+   "calls": 143,
+   "triangles": 196196,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 16
+  },
+  "844x390": {
+   "frame": 28,
+   "calls": 142,
+   "triangles": 196194,
+   "points": 618,
+   "lines": 0,
+   "geometries": 145,
+   "textures": 17
+  }
+ }
+}
